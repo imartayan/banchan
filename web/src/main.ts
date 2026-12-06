@@ -132,7 +132,9 @@ const watchNextBtn = $<HTMLButtonElement>('watch-next-btn');
 const watchTheaterBtn = $<HTMLButtonElement>('watch-theater-btn');
 const watchJosaLink = $<HTMLAnchorElement>('watch-josa-link');
 const watchCueEmpty = $('watch-cue-empty');
-const watchInspectorSlot = $('watch-inspector-slot');
+const watchSentenceSlot = $('watch-sentence-slot');
+const watchWordSlot = $('watch-word-slot');
+const watchFooterSlot = $('watch-footer-slot');
 const watchTranscriptMeta = $('watch-transcript-meta');
 const watchTranscript = $('watch-transcript');
 
@@ -205,10 +207,10 @@ let modalRenderSeq = 0;
 let modalSentence = '';
 let modalLabel = '';
 let modalBreakdowns: Breakdown[] = [];
-type SentenceModalHistoryItem =
+type ModalHistoryItem =
   | { kind: 'sentence'; sentence: string; label: string }
-  | { kind: 'detail'; detail: EntryDetail; detailStack: EntryDetail[] };
-let sentenceHistory: SentenceModalHistoryItem[] = [];
+  | { kind: 'detail'; detail: EntryDetail };
+let modalStack: ModalHistoryItem[] = [];
 let transcriptRows: HTMLButtonElement[] = [];
 const sentenceBreakdownCache = new Map<string, Breakdown[]>();
 
@@ -223,7 +225,6 @@ const analyzeOnePromises = new Map<number, (breakdowns: Breakdown[]) => void>();
 const hanjaPromises = new Map<number, (entries: DictSummary[]) => void>();
 const hanjaCache = new Map<string, DictSummary[]>();
 let activeDetailEntry: EntryDetail | null = null;
-let detailHistory: EntryDetail[] = [];
 
 function josaBaseUrl(): string {
   const configured = (import.meta.env.VITE_JOSA_BASE as string | undefined) || '/josa/';
@@ -491,8 +492,16 @@ function renderPatternAction(pattern: MatchedPattern): HTMLElement | null {
   return makeKnownToggleButton(pattern.term);
 }
 
-const watchInspector = createSentenceInspector(watchInspectorSlot, {
-  loadDetail: requestDetail,
+const watchInspector = createSentenceInspector(watchLayout, {
+  slots: {
+    sentence: watchSentenceSlot,
+    inspector: watchWordSlot,
+    footer: watchFooterSlot,
+  },
+  loadDetail: async (entryId) => {
+    void openEntryDetail(entryId, false);
+    return null;
+  },
   findByHanja: requestHanja,
   lang: 'en',
   autoSelectFirst: false,
@@ -508,7 +517,10 @@ const watchInspector = createSentenceInspector(watchInspectorSlot, {
 });
 
 const modalInspector = createSentenceInspector(sentenceInspectorSlot, {
-  loadDetail: requestDetail,
+  loadDetail: async (entryId) => {
+    void openEntryDetail(entryId, true);
+    return null;
+  },
   findByHanja: requestHanja,
   lang: 'en',
   autoSelectFirst: true,
@@ -528,16 +540,17 @@ async function openSentenceModal(
   historyMode: 'reset' | 'push' | 'keep' = 'reset',
 ): Promise<void> {
   if (historyMode === 'push' && sentenceDialog.open && modalSentence) {
-    sentenceHistory.push({ kind: 'sentence', sentence: modalSentence, label: modalLabel });
+    modalStack.push({ kind: 'sentence', sentence: modalSentence, label: modalLabel });
   } else if (historyMode === 'reset') {
-    sentenceHistory = [];
+    modalStack = [];
   }
   const seq = ++modalRenderSeq;
   modalSentence = sentence;
   modalLabel = label || 'Sentence breakdown';
   sentenceDialogMeta.textContent = modalLabel;
-  sentenceDialogBack.classList.toggle('hidden', sentenceHistory.length === 0);
+  sentenceDialogBack.classList.toggle('hidden', modalStack.length === 0);
   sentenceDialogJosa.href = josaLink(sentence);
+  if (detailDialog.open) detailDialog.close();
   if (!sentenceDialog.open) sentenceDialog.showModal();
   modalInspector.clear();
   const breakdowns = await requestAnalyzeOne(sentence);
@@ -824,12 +837,17 @@ function buildQuoteCell(
 async function openEntryDetail(entryId: number, pushHistory = false): Promise<void> {
   const detail = await requestDetail(entryId);
   if (!detail) return;
-  if (pushHistory && activeDetailEntry && activeDetailEntry.id !== detail.id) {
-    detailHistory.push(activeDetailEntry);
-  } else if (!pushHistory) {
-    detailHistory = [];
+  if (pushHistory) {
+    if (sentenceDialog.open && modalSentence) {
+      modalStack.push({ kind: 'sentence', sentence: modalSentence, label: modalLabel });
+    } else if (detailDialog.open && activeDetailEntry && activeDetailEntry.id !== detail.id) {
+      modalStack.push({ kind: 'detail', detail: activeDetailEntry });
+    }
+  } else {
+    modalStack = [];
   }
   activeDetailEntry = detail;
+  if (sentenceDialog.open) sentenceDialog.close();
   renderDetailDialog(detail);
 }
 
@@ -1332,34 +1350,30 @@ function renderKnownList(): void {
   knownList.replaceChildren(frag);
 }
 
+function popModalHistory(): void {
+  const prev = modalStack.pop();
+  if (!prev) return;
+  if (prev.kind === 'sentence') {
+    void openSentenceModal(prev.sentence, prev.label, 'keep');
+  } else {
+    if (sentenceDialog.open) sentenceDialog.close();
+    activeDetailEntry = prev.detail;
+    renderDetailDialog(prev.detail);
+  }
+}
+
 // DETAIL DIALOG (rendered directly by josa-inspector)
 function renderDetailDialog(detail: EntryDetail | null): void {
   if (!detail) return;
   detailDialog.classList.add('detail-dialog-plain');
   renderEntryDetail(detailContent, detail, {
     lang: 'en',
-    onClose: () => {
-      activeDetailEntry = null;
-      detailHistory = [];
-      detailDialog.close();
-    },
-    onBack:
-      detailHistory.length > 0
-        ? () => {
-            const prev = detailHistory.pop();
-            if (prev) {
-              activeDetailEntry = prev;
-              renderDetailDialog(prev);
-            }
-          }
-        : undefined,
+    onClose: () => detailDialog.close(),
+    onBack: modalStack.length > 0 ? popModalHistory : undefined,
     onSelectEntry: (id) => void openEntryDetail(id, true),
     findByHanja: requestHanja,
     onExampleClick: (ex) => {
-      sentenceHistory = [{ kind: 'detail', detail, detailStack: [...detailHistory] }];
-      activeDetailEntry = null;
-      detailHistory = [];
-      detailDialog.close();
+      modalStack.push({ kind: 'detail', detail });
       void openSentenceModal(ex, `Example for ${detail.term}`, 'keep');
     },
     onTtsError: showError,
@@ -1535,10 +1549,21 @@ reviewUnknownBtn.onclick = reviewMarkUnknown;
 reviewBackBtn.onclick = reviewBack;
 
 document.addEventListener('keydown', (e) => {
-  if (detailDialog.open || helpDialog.open) return;
+  if (helpDialog.open) return;
   const tag = (e.target as HTMLElement | null)?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+  if (detailDialog.open) {
+    if (activeDetailEntry && (e.key === 'k' || e.key === 'K')) {
+      e.preventDefault();
+      setTermKnown(activeDetailEntry.term, true, true);
+    } else if (activeDetailEntry && (e.key === 'u' || e.key === 'U')) {
+      e.preventDefault();
+      setTermKnown(activeDetailEntry.term, false, true);
+    }
+    return;
+  }
 
   if (sentenceDialog.open) {
     if (e.key === 'ArrowLeft') {
@@ -1586,13 +1611,13 @@ document.addEventListener('keydown', (e) => {
     } else if (e.key === 't' || e.key === 'T') {
       if (watchInspector.toggleTranslation()) e.preventDefault();
     } else if (e.key === 'k' || e.key === 'K') {
-      const term = activeInspectorTerm(watchInspectorSlot);
+      const term = activeInspectorTerm(watchWordSlot);
       if (term) {
         e.preventDefault();
         setTermKnown(term, true, true);
       }
     } else if (e.key === 'u' || e.key === 'U') {
-      const term = activeInspectorTerm(watchInspectorSlot);
+      const term = activeInspectorTerm(watchWordSlot);
       if (term) {
         e.preventDefault();
         setTermKnown(term, false, true);
@@ -1677,27 +1702,22 @@ knownExportBtn.onclick = () => {
   URL.revokeObjectURL(url);
 };
 
+function clearModalStackIfIdle(): void {
+  if (!detailDialog.open && !sentenceDialog.open) {
+    modalStack = [];
+    activeDetailEntry = null;
+    sentenceDialogBack.classList.add('hidden');
+  }
+}
+
+detailDialog.addEventListener('close', clearModalStackIfIdle);
 detailDialog.addEventListener('click', (e) => {
   if (e.target === detailDialog) detailDialog.close();
 });
 
-sentenceDialogBack.onclick = () => {
-  const prev = sentenceHistory.pop();
-  if (!prev) return;
-  if (prev.kind === 'sentence') {
-    void openSentenceModal(prev.sentence, prev.label, 'keep');
-  } else {
-    sentenceDialog.close();
-    detailHistory = prev.detailStack;
-    activeDetailEntry = prev.detail;
-    renderDetailDialog(prev.detail);
-  }
-};
+sentenceDialogBack.onclick = popModalHistory;
 sentenceDialogClose.onclick = () => sentenceDialog.close();
-sentenceDialog.addEventListener('close', () => {
-  sentenceHistory = [];
-  sentenceDialogBack.classList.add('hidden');
-});
+sentenceDialog.addEventListener('close', clearModalStackIfIdle);
 sentenceDialog.addEventListener('click', (e) => {
   if (e.target === sentenceDialog) sentenceDialog.close();
 });

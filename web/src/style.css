@@ -42,7 +42,8 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.5 var(--font-ko);
+  font-family: var(--font-ko);
+  line-height: 1.45;
 }
 
 .hidden {
@@ -57,16 +58,15 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 20px;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(8px);
+  padding: 12px 20px;
+  background: var(--paper);
   border-bottom: 1px solid var(--border);
 }
 
 .topbar-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .icon-chip {
@@ -82,30 +82,25 @@ body {
   flex-wrap: wrap;
 }
 
+.brand-icon {
+  display: block;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
 .brand-title {
-  font-size: 17px;
+  font-size: 20px;
   font-weight: 700;
+  line-height: 1.2;
   letter-spacing: -0.01em;
 }
 
-.brand-title .ko {
-  color: var(--accent);
-  font-weight: 600;
-}
-
 .status-pill {
-  font-size: 12px;
+  font-size: 0.82rem;
   color: var(--muted);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  padding: 2px 9px;
-  border-radius: 999px;
-}
-
-.status-pill.ready {
-  color: #166534;
-  background: #ecfdf3;
-  border-color: #bbf7d0;
 }
 
 .tabs {
@@ -118,8 +113,9 @@ body {
   background: transparent;
   color: var(--muted);
   font: inherit;
+  font-size: 14px;
   font-weight: 500;
-  padding: 6px 12px;
+  padding: 5px 12px;
   border-radius: 8px;
   cursor: pointer;
   display: inline-flex;
@@ -232,6 +228,7 @@ body.theater-active .container {
   border: 1.5px dashed #cbd5e1;
   border-radius: 10px;
   padding: 12px 16px;
+  font-size: 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -265,13 +262,19 @@ body.theater-active .container {
 .btn-primary,
 .btn-secondary {
   font: inherit;
-  font-size: 13px;
-  padding: 6px 12px;
+  font-size: 0.8rem;
+  padding: 4px 10px;
   border-radius: 8px;
   cursor: pointer;
   border: 1px solid var(--border);
   background: var(--paper);
   color: var(--text);
+}
+
+.btn-primary,
+.btn-secondary {
+  font-size: 13px;
+  padding: 6px 12px;
 }
 
 .chip:hover,
@@ -407,10 +410,10 @@ textarea {
 /* WATCH TAB */
 .watch-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr);
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
   grid-template-areas:
     "player sidebar"
-    "cue sidebar";
+    "cue inspector";
   gap: 14px 16px;
   align-items: start;
 }
@@ -491,8 +494,20 @@ textarea {
   padding: 16px 18px;
 }
 
-.watch-sidebar {
+.watch-word-slot {
+  grid-area: inspector;
+  min-width: 0;
+}
+
+.watch-word-slot:has(> .word-pane.ji-hidden) {
+  display: none;
+}
+
+.watch-sidebar-cell {
   grid-area: sidebar;
+  position: relative;
+  align-self: stretch;
+  min-width: 0;
 }
 
 /* Theater mode: full-width cinema video on top, breakdown + transcript side-by-side below */
@@ -500,14 +515,20 @@ body.theater-active .watch-layout {
   grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
   grid-template-areas:
     "player player"
-    "cue sidebar";
+    "cue sidebar"
+    "inspector sidebar";
 }
 
 body.theater-active .yt-player-stage {
   max-width: calc(62vh * 16 / 9);
 }
 
+body.theater-active .watch-sidebar-cell {
+  align-self: start;
+}
+
 body.theater-active .watch-sidebar {
+  position: static;
   max-height: 58vh;
 }
 
@@ -530,8 +551,19 @@ body.theater-active .watch-sidebar {
   font-size: 14px;
 }
 
-.watch-inspector-slot {
+.watch-sentence-slot {
   margin-top: 10px;
+}
+
+.watch-footer-slot {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.watch-footer-slot:has(> .papago-bar.ji-hidden):has(> .translation-box.ji-hidden) {
+  display: none;
 }
 
 .comp-banner {
@@ -574,7 +606,7 @@ body.theater-active .watch-sidebar {
   background: var(--ul-noun);
 }
 
-.watch-inspector-slot .josa-inspector,
+.watch-layout.josa-inspector,
 .sentence-dialog .josa-inspector {
   --josa-bg: var(--bg);
   --josa-surface: var(--paper);
@@ -592,12 +624,13 @@ body.theater-active .watch-sidebar {
 }
 
 .watch-sidebar {
+  position: absolute;
+  inset: 0;
   background: var(--paper);
   border: 1px solid var(--border);
   border-radius: 12px;
   display: flex;
   flex-direction: column;
-  max-height: 78vh;
   overflow: hidden;
 }
 
@@ -607,9 +640,12 @@ body.theater-active .watch-sidebar {
   justify-content: space-between;
   padding: 10px 14px;
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .watch-transcript {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 6px;
   display: flex;
@@ -1149,11 +1185,18 @@ kbd {
 }
 
 .detail-dialog-plain .josa-inspector .detail-card {
+  max-height: 86vh;
+  overflow-y: auto;
   box-shadow: 0 18px 48px rgba(15, 23, 42, 0.22);
 }
 
 .sentence-dialog {
   max-width: 780px;
+  background: var(--bg);
+}
+
+.sentence-dialog .icon-btn:hover {
+  background: var(--paper);
 }
 
 .sentence-dialog-head {
@@ -1224,7 +1267,7 @@ kbd {
 
 .help-head h2 {
   margin: 0;
-  font-size: 17px;
+  font-size: 1.2rem;
 }
 
 .help-head .icon-btn {
@@ -1236,13 +1279,13 @@ kbd {
   flex-direction: column;
   gap: 14px;
   margin-top: 12px;
-  font-size: 13.5px;
-  line-height: 1.5;
+  font-size: 0.88rem;
+  line-height: 1.45;
 }
 
 .help-section h3 {
   margin: 0 0 4px;
-  font-size: 11.5px;
+  font-size: 0.82rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--muted);
@@ -1264,7 +1307,7 @@ kbd {
 
 .help-section code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+  font-size: 0.78rem;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -1272,7 +1315,7 @@ kbd {
 }
 
 .help-note {
-  font-size: 12px;
+  font-size: 0.8rem;
   color: var(--muted);
 }
 
@@ -1307,11 +1350,17 @@ kbd {
     grid-template-areas:
       "player"
       "cue"
+      "inspector"
       "sidebar";
+  }
+
+  .watch-sidebar-cell {
+    align-self: start;
   }
 
   .watch-sidebar,
   body.theater-active .watch-sidebar {
+    position: static;
     max-height: 45vh;
   }
 }

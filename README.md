@@ -1,4 +1,4 @@
-# Banchan
+# <img src="web/public/icon.svg" alt="Banchan" width="42" align="absmiddle"> Banchan
 
 Offline Korean video and subtitle study web app, powered by [Kiwi](https://github.com/bab2min/Kiwi), [한국어기초사전 (KRDict)](https://krdict.korean.go.kr) and [Josa](https://github.com/imartayan/josa). *반찬* are the small side dishes served before and alongside a Korean meal.
 

@@ -4,14 +4,16 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#1a4b7c" />
-    <title>Banchan 반찬 — Watch and study Korean subtitles</title>
+    <title>Banchan — Watch and study Korean subtitles</title>
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
   </head>
   <body>
     <header class="topbar">
       <div class="brand">
-        <span class="brand-title">Banchan <span class="ko">반찬</span></span>
+        <img src="./icon.svg" alt="" class="brand-icon" width="28" height="28" />
+        <span class="brand-title">Banchan</span>
         <span id="engine-status" class="status-pill">Loading…</span>
       </div>
       <nav class="tabs" role="tablist">
@@ -138,19 +140,24 @@
               </div>
             </div>
             <div id="watch-cue-empty" class="watch-cue-empty muted hidden"></div>
-            <div id="watch-inspector-slot" class="watch-inspector-slot"></div>
+            <div id="watch-sentence-slot" class="watch-sentence-slot"></div>
+            <div id="watch-footer-slot" class="watch-footer-slot"></div>
             <p class="watch-hint">
               <kbd>←</kbd>/<kbd>→</kbd> words · <kbd>↑</kbd>/<kbd>↓</kbd> lines · <kbd>Shift</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> entries · <kbd>k</kbd>/<kbd>u</kbd> known/unknown · <kbd>t</kbd> translation · <kbd>Space</kbd> play/pause · <kbd>r</kbd> replay · <kbd>Esc</kbd> close
             </p>
           </div>
 
-          <aside class="watch-sidebar">
-            <div class="watch-sidebar-head">
-              <strong>Transcript</strong>
-              <span id="watch-transcript-meta" class="muted small"></span>
-            </div>
-            <div id="watch-transcript" class="watch-transcript" lang="ko"></div>
-          </aside>
+          <div id="watch-word-slot" class="watch-word-slot"></div>
+
+          <div class="watch-sidebar-cell">
+            <aside class="watch-sidebar">
+              <div class="watch-sidebar-head">
+                <strong>Transcript</strong>
+                <span id="watch-transcript-meta" class="muted small"></span>
+              </div>
+              <div id="watch-transcript" class="watch-transcript" lang="ko"></div>
+            </aside>
+          </div>
         </div>
       </section>
 
