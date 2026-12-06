@@ -1,0 +1,1672 @@
+import './style.css';
+import 'josa-inspector/style.css';
+import type { Breakdown, DictSummary, EngineMeta, EntryDetail, MatchedPattern, Piece } from 'josa-engine';
+import { createSentenceInspector, hasTts, renderEntryDetail, speakKorean } from 'josa-inspector';
+import {
+  addKnownTerms,
+  formatKnownJson,
+  hasKnownTerm,
+  knownTermSet,
+  loadKnown,
+  mergeKnownLists,
+  parseKnownJson,
+  removeKnownTerm,
+  saveKnown,
+  sortKnown,
+  toggleKnownStar,
+  type KnownWord,
+} from './known.ts';
+import {
+  CONTENT_TAGS,
+  GOOD_LINE_MAX,
+  buildSheet,
+  excerpt,
+  stars,
+  type EpisodeIndex,
+  type PatternStat,
+  type SheetResult,
+  type SortOrder,
+  type WordStat,
+} from './sheet.ts';
+import {
+  findSentenceAtTime,
+  findTranslationAtRange,
+  formatTime,
+  parseSubtitles,
+  parseYouTubeId,
+  titleFromFilename,
+  type SubtitleSentence,
+} from './subtitles.ts';
+import { createYouTubeController, fetchYouTubeCaptionsViaInvidious } from './youtube.ts';
+
+const SAMPLE_SRT = `1
+00:00:02,000 --> 00:00:04,500
+계약은 이미 끝났어요.
+
+2
+00:00:05,000 --> 00:00:08,000
+너무 걱정돼서 잠을 못 잤어요.
+
+3
+00:00:09,000 --> 00:00:12,000
+눈치 좀 챙겨, 지금 분위기 안 보여?
+
+4
+00:00:13,000 --> 00:00:16,500
+그 계약 조건이 생각보다 복잡하더라고요.
+
+5
+00:00:17,000 --> 00:00:20,000
+괜히 걱정돼 가지고 밤새 찾아봤어요.
+
+6
+00:00:21,000 --> 00:00:24,500
+결국 내가 직접 해결할 수밖에 없었어.
+
+7
+00:00:25,000 --> 00:00:28,000
+눈치 빠른 사람들은 벌써 다 알아챘을 거야.`;
+
+const CREDIT_HTML =
+  'Meanings and levels from <a href="https://krdict.korean.go.kr" target="_blank" rel="noopener">한국어기초사전</a>, ' +
+  'National Institute of Korean Language (국립국어원), CC BY-SA 2.0 KR. Made with Banchan + Josa.';
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const statusEl = $('engine-status');
+const progressBar = $('progress-bar');
+const progressFill = $('progress-fill');
+const progressText = $('progress-text');
+const errorBox = $('error-box');
+
+const tabWatch = $<HTMLButtonElement>('tab-watch');
+const tabWords = $<HTMLButtonElement>('tab-words');
+const tabReview = $<HTMLButtonElement>('tab-review');
+const tabKnown = $<HTMLButtonElement>('tab-known');
+const reviewBadge = $('review-badge');
+const knownBadge = $('known-badge');
+
+const viewWatch = $('view-watch');
+const viewWords = $('view-words');
+const viewReview = $('view-review');
+const viewKnown = $('view-known');
+
+const toggleSourceBtn = $<HTMLButtonElement>('toggle-source-btn');
+const sourceBar = $('source-bar');
+const sourceControls = $('source-controls');
+
+const dropzone = $('dropzone');
+const fileInput = $<HTMLInputElement>('file-input');
+const pickFileBtn = $<HTMLButtonElement>('pick-file-btn');
+const togglePasteBtn = $<HTMLButtonElement>('toggle-paste-btn');
+const sampleBtn = $<HTMLButtonElement>('sample-btn');
+const ytForm = $<HTMLFormElement>('yt-form');
+const ytUrlInput = $<HTMLInputElement>('yt-url-input');
+const ytLoadBtn = $<HTMLButtonElement>('yt-load-btn');
+const ytHint = $('yt-hint');
+const pastePanel = $('paste-panel');
+const pasteTitle = $<HTMLInputElement>('paste-title');
+const pasteInput = $<HTMLTextAreaElement>('paste-input');
+const pasteRunBtn = $<HTMLButtonElement>('paste-run-btn');
+const pasteCancelBtn = $<HTMLButtonElement>('paste-cancel-btn');
+
+const wordsEmpty = $('words-empty');
+const sheetToolbar = $('sheet-toolbar');
+const optOrder = $<HTMLSelectElement>('opt-order');
+const optSize = $<HTMLSelectElement>('opt-size');
+const optSkip3 = $<HTMLInputElement>('opt-skip-3');
+const markSheetKnownBtn = $<HTMLButtonElement>('mark-sheet-known-btn');
+const sheetDoc = $('sheet-doc');
+
+const watchEmpty = $('watch-empty');
+const watchLayout = $('watch-layout');
+const ytPlayerEl = $('yt-player');
+const ytPlaceholder = $('yt-placeholder');
+const watchCueTime = $('watch-cue-time');
+const watchPrevBtn = $<HTMLButtonElement>('watch-prev-btn');
+const watchReplayBtn = $<HTMLButtonElement>('watch-replay-btn');
+const watchNextBtn = $<HTMLButtonElement>('watch-next-btn');
+const watchTheaterBtn = $<HTMLButtonElement>('watch-theater-btn');
+const watchJosaLink = $<HTMLAnchorElement>('watch-josa-link');
+const watchCueEmpty = $('watch-cue-empty');
+const watchInspectorSlot = $('watch-inspector-slot');
+const watchTranscriptMeta = $('watch-transcript-meta');
+const watchTranscript = $('watch-transcript');
+
+const reviewEmpty = $('review-empty');
+const reviewCard = $('review-card');
+const reviewProgress = $('review-progress');
+const reviewCount = $('review-count');
+const reviewBadges = $('review-badges');
+const reviewTerm = $('review-term');
+const reviewTts = $('review-tts');
+const reviewSpeakBtn = $<HTMLButtonElement>('review-speak-btn');
+const reviewSpeakSlowBtn = $<HTMLButtonElement>('review-speak-slow-btn');
+const reviewHanja = $('review-hanja');
+const reviewGloss = $('review-gloss');
+const reviewQuote = $('review-quote');
+const reviewBackBtn = $<HTMLButtonElement>('review-back-btn');
+const reviewUnknownBtn = $<HTMLButtonElement>('review-unknown-btn');
+const reviewKnownBtn = $<HTMLButtonElement>('review-known-btn');
+
+const knownImportInput = $<HTMLInputElement>('known-import-input');
+const knownImportBtn = $<HTMLButtonElement>('known-import-btn');
+const knownExportBtn = $<HTMLButtonElement>('known-export-btn');
+const knownStorageNote = $('known-storage-note');
+const knownAddForm = $<HTMLFormElement>('known-add-form');
+const knownAddInput = $<HTMLInputElement>('known-add-input');
+const knownAddStatus = $('known-add-status');
+const knownFilter = $<HTMLInputElement>('known-filter');
+const knownStarredBtn = $<HTMLButtonElement>('known-starred-btn');
+const knownSummary = $('known-summary');
+const knownList = $('known-list');
+
+const detailDialog = $<HTMLDialogElement>('detail-dialog');
+const detailContent = $('detail-content');
+
+const sentenceDialog = $<HTMLDialogElement>('sentence-dialog');
+const sentenceDialogBack = $<HTMLButtonElement>('sentence-dialog-back');
+const sentenceDialogMeta = $('sentence-dialog-meta');
+const sentenceDialogJosa = $<HTMLAnchorElement>('sentence-dialog-josa');
+const sentenceDialogClose = $<HTMLButtonElement>('sentence-dialog-close');
+const sentenceInspectorSlot = $('sentence-inspector-slot');
+
+let activeTab: 'watch' | 'words' | 'review' | 'known' = 'watch';
+let engineReady = false;
+let canFetchYoutube = false;
+let reqSeq = 1;
+let currentAnalyzeId = 0;
+let pendingSource: { title: string; sentences: SubtitleSentence[] } | null = null;
+
+let episodeTitle = '';
+let episodeIndex: EpisodeIndex | null = null;
+let lastAnalyzeMs = 0;
+let currentSheet: SheetResult | null = null;
+let wordByTerm = new Map<string, WordStat>();
+let knownItems: KnownWord[] = loadKnown();
+let knownStarredOnly = false;
+let extensionSyncActive = false;
+
+// Watch & sentence breakdown state
+const THEATER_KEY = 'banchan-theater-v1';
+let theaterMode = localStorage.getItem(THEATER_KEY) === '1';
+let activeVideoId = '';
+let activeCueIdx = 0;
+let englishSentences: SubtitleSentence[] = [];
+let watchRenderSeq = 0;
+let modalRenderSeq = 0;
+let modalSentence = '';
+let modalLabel = '';
+let modalBreakdowns: Breakdown[] = [];
+type SentenceModalHistoryItem =
+  | { kind: 'sentence'; sentence: string; label: string }
+  | { kind: 'detail'; detail: EntryDetail; detailStack: EntryDetail[] };
+let sentenceHistory: SentenceModalHistoryItem[] = [];
+let transcriptRows: HTMLButtonElement[] = [];
+const sentenceBreakdownCache = new Map<string, Breakdown[]>();
+
+// Review state
+let reviewQueue: WordStat[] = [];
+let reviewPos = 0;
+let reviewHistory: { word: WordStat; markedKnown: boolean }[] = [];
+
+// Pending worker RPC promises
+const detailPromises = new Map<number, (detail: EntryDetail | null) => void>();
+const analyzeOnePromises = new Map<number, (breakdowns: Breakdown[]) => void>();
+const hanjaPromises = new Map<number, (entries: DictSummary[]) => void>();
+const hanjaCache = new Map<string, DictSummary[]>();
+let activeDetailEntry: EntryDetail | null = null;
+let detailHistory: EntryDetail[] = [];
+
+function josaBaseUrl(): string {
+  const configured = (import.meta.env.VITE_JOSA_BASE as string | undefined) || '/josa/';
+  return new URL(configured, window.location.href).href;
+}
+
+function josaLink(sentence: string): string {
+  const base =
+    window.location.hostname === 'imartayan.github.io'
+      ? '/josa/'
+      : 'https://imartayan.github.io/josa/';
+  return `${base}?q=${encodeURIComponent(sentence)}`;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className = '',
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function showError(msg: string): void {
+  errorBox.textContent = msg;
+  errorBox.classList.remove('hidden');
+}
+
+function clearError(): void {
+  errorBox.classList.add('hidden');
+  errorBox.textContent = '';
+}
+
+function formatMB(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function updateSourceBar(collapse = false): void {
+  const hasSource = Boolean(episodeIndex || activeVideoId);
+  if (!hasSource) {
+    toggleSourceBtn.classList.add('hidden');
+    sourceBar.classList.remove('hidden');
+    sourceControls.classList.remove('hidden');
+    return;
+  }
+  toggleSourceBtn.classList.remove('hidden');
+  if (collapse) {
+    sourceBar.classList.add('hidden');
+    toggleSourceBtn.textContent = 'Load new';
+    toggleSourceBtn.classList.remove('active');
+  }
+}
+
+// YouTube controller
+const yt = createYouTubeController(ytPlayerEl, (sec) => {
+  if (!episodeIndex || episodeIndex.sentences.length === 0) return;
+  const idx = findSentenceAtTime(episodeIndex.sentences, sec);
+  if (idx >= 0 && idx !== activeCueIdx) {
+    setActiveCue(idx, true);
+  }
+});
+
+// Worker wiring
+const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+
+function requestDetail(entryId: number): Promise<EntryDetail | null> {
+  if (!engineReady || entryId < 0) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const id = ++reqSeq;
+    detailPromises.set(id, resolve);
+    worker.postMessage({ type: 'detail', id, entryId });
+  });
+}
+
+function requestAnalyzeOne(sentence: string): Promise<Breakdown[]> {
+  const cached = sentenceBreakdownCache.get(sentence);
+  if (cached) return Promise.resolve(cached);
+  if (!engineReady || !sentence.trim()) return Promise.resolve([]);
+  return new Promise((resolve) => {
+    const id = ++reqSeq;
+    analyzeOnePromises.set(id, (breakdowns) => {
+      sentenceBreakdownCache.set(sentence, breakdowns);
+      resolve(breakdowns);
+    });
+    worker.postMessage({ type: 'analyzeOne', id, sentence });
+  });
+}
+
+function requestHanja(char: string): Promise<DictSummary[]> {
+  const cached = hanjaCache.get(char);
+  if (cached) return Promise.resolve(cached);
+  if (!engineReady || !char) return Promise.resolve([]);
+  return new Promise((resolve) => {
+    const id = ++reqSeq;
+    hanjaPromises.set(id, (entries) => {
+      hanjaCache.set(char, entries);
+      resolve(entries);
+    });
+    worker.postMessage({ type: 'hanja', id, char, limit: 15 });
+  });
+}
+
+worker.onmessage = (ev: MessageEvent) => {
+  const msg = ev.data;
+  if (msg.type === 'progress') {
+    const pct = msg.total > 0 ? Math.min(100, Math.round((msg.loaded / msg.total) * 100)) : 0;
+    progressBar.classList.remove('hidden');
+    progressFill.style.width = `${pct}%`;
+    progressText.textContent =
+      msg.total > 0
+        ? `${msg.stage} (${formatMB(msg.loaded)} / ${formatMB(msg.total)})`
+        : msg.stage;
+  } else if (msg.type === 'ready') {
+    const _meta = msg.meta as EngineMeta;
+    void _meta;
+    engineReady = true;
+    progressBar.classList.add('hidden');
+    statusEl.classList.add('hidden');
+    if (pendingSource) {
+      const src = pendingSource;
+      pendingSource = null;
+      startAnalyze(src.title, src.sentences);
+    }
+  } else if (msg.type === 'analyzeProgress') {
+    if (msg.id !== currentAnalyzeId) return;
+    const pct = msg.total > 0 ? Math.round((msg.done / msg.total) * 100) : 0;
+    progressBar.classList.remove('hidden');
+    progressFill.style.width = `${pct}%`;
+    progressText.textContent = `Analyzing subtitles… ${msg.done} / ${msg.total} lines`;
+  } else if (msg.type === 'analyzed') {
+    if (msg.id !== currentAnalyzeId) return;
+    progressBar.classList.add('hidden');
+    episodeIndex = msg.index as EpisodeIndex;
+    lastAnalyzeMs = Number(msg.elapsedMs) || 0;
+    wordByTerm = new Map(episodeIndex.words.map((w) => [w.term, w]));
+    sentenceBreakdownCache.clear();
+    activeCueIdx = 0;
+    updateSourceBar(true);
+    applyTheaterMode();
+    recomputeSheet(true);
+    if (activeVideoId && activeTab === 'watch' && !yt.isLoaded()) {
+      void mountYouTube(activeVideoId);
+    }
+  } else if (msg.type === 'analyzedOne') {
+    const resolve = analyzeOnePromises.get(msg.id);
+    if (resolve) {
+      analyzeOnePromises.delete(msg.id);
+      resolve(msg.breakdowns as Breakdown[]);
+    }
+  } else if (msg.type === 'normalized') {
+    const terms = msg.terms as string[];
+    const { all, added } = addKnownTerms(knownItems, terms);
+    knownItems = all;
+    knownAddStatus.textContent =
+      added.length > 0 ? `Added: ${added.join(', ')}` : 'Already in your known list.';
+    knownAddInput.value = '';
+    onKnownChanged();
+  } else if (msg.type === 'detail') {
+    const resolve = detailPromises.get(msg.id);
+    if (resolve) {
+      detailPromises.delete(msg.id);
+      resolve(msg.detail as EntryDetail | null);
+    }
+  } else if (msg.type === 'hanja') {
+    const resolve = hanjaPromises.get(msg.id);
+    if (resolve) {
+      hanjaPromises.delete(msg.id);
+      resolve(msg.entries as DictSummary[]);
+    }
+  } else if (msg.type === 'error') {
+    progressBar.classList.add('hidden');
+    const detailRes = detailPromises.get(msg.id);
+    if (detailRes) {
+      detailPromises.delete(msg.id);
+      detailRes(null);
+    }
+    const oneRes = analyzeOnePromises.get(msg.id);
+    if (oneRes) {
+      analyzeOnePromises.delete(msg.id);
+      oneRes([]);
+    }
+    const hanjaRes = hanjaPromises.get(msg.id);
+    if (hanjaRes) {
+      hanjaPromises.delete(msg.id);
+      hanjaRes([]);
+    }
+    showError(`Engine error: ${msg.message}`);
+  }
+};
+
+worker.postMessage({ type: 'init', josaBaseUrl: josaBaseUrl() });
+
+// Reusable Josa inspector instances (Watch tab + Words inline modal)
+function unknownHighlightTerms(): Set<string> {
+  const knownSet = knownTermSet(knownItems);
+  const skip3 = optSkip3.checked;
+  const unknown = new Set<string>();
+  if (!episodeIndex) return unknown;
+  for (const w of episodeIndex.words) {
+    if (knownSet.has(w.term)) continue;
+    if (skip3 && w.entryId >= 0 && w.level >= 3) continue;
+    unknown.add(w.term);
+  }
+  return unknown;
+}
+
+function syncInspectorKnowButtons(): void {
+  const knownSet = knownTermSet(knownItems);
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('.inspector-know-btn')) {
+    const term = btn.dataset.term;
+    if (!term) continue;
+    const isKnown = knownSet.has(term);
+    btn.classList.toggle('is-known', isKnown);
+    btn.textContent = isKnown ? 'Known ✓' : '✓ Know';
+    btn.title = isKnown ? `Remove "${term}" from known list` : `Mark "${term}" as known`;
+  }
+}
+
+function setTermKnown(term: string, known: boolean, preserveInspector = false): void {
+  const currentlyKnown = hasKnownTerm(knownItems, term);
+  if (known === currentlyKnown) return;
+  if (known) {
+    knownItems = addKnownTerms(knownItems, [term]).all;
+  } else {
+    knownItems = removeKnownTerm(knownItems, term);
+  }
+  onKnownChanged(preserveInspector);
+}
+
+function activeInspectorTerm(slot: HTMLElement): string | null {
+  const focused = slot.querySelector<HTMLButtonElement>(
+    '.piece-row.is-selected .inspector-know-btn, .piece-row.is-focused .inspector-know-btn, .pattern-row.is-selected .inspector-know-btn',
+  );
+  const btn = focused ?? slot.querySelector<HTMLButtonElement>('.inspector-know-btn');
+  return btn?.dataset.term ?? null;
+}
+
+function makeKnownToggleButton(term: string): HTMLButtonElement {
+  const isKnown = hasKnownTerm(knownItems, term);
+  const btn = el(
+    'button',
+    isKnown ? 'inspector-know-btn is-known' : 'inspector-know-btn',
+    isKnown ? 'Known ✓' : '✓ Know',
+  );
+  btn.type = 'button';
+  btn.dataset.term = term;
+  btn.title = isKnown ? `Remove "${term}" from known list` : `Mark "${term}" as known`;
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    setTermKnown(term, !hasKnownTerm(knownItems, term), true);
+  };
+  return btn;
+}
+
+function renderPieceAction(piece: Piece): HTMLElement | null {
+  if (!CONTENT_TAGS.has(piece.tag) || piece.isGrammar || !piece.term) return null;
+  return makeKnownToggleButton(piece.term);
+}
+
+function renderPatternAction(pattern: MatchedPattern): HTMLElement | null {
+  if (!pattern.term) return null;
+  return makeKnownToggleButton(pattern.term);
+}
+
+const watchInspector = createSentenceInspector(watchInspectorSlot, {
+  loadDetail: requestDetail,
+  findByHanja: requestHanja,
+  lang: 'en',
+  autoSelectFirst: false,
+  showLegend: true,
+  showSplitBar: false,
+  showPapago: true,
+  showHint: false,
+  onWordSelect: () => yt.pause(),
+  onExampleClick: (ex) => void openSentenceModal(ex, 'Example sentence'),
+  onTtsError: showError,
+  renderPieceAction,
+  renderPatternAction,
+});
+
+const modalInspector = createSentenceInspector(sentenceInspectorSlot, {
+  loadDetail: requestDetail,
+  findByHanja: requestHanja,
+  lang: 'en',
+  autoSelectFirst: true,
+  showLegend: true,
+  showSplitBar: true,
+  showPapago: true,
+  showHint: false,
+  onExampleClick: (ex) => void openSentenceModal(ex, 'Example sentence', 'push'),
+  onTtsError: showError,
+  renderPieceAction,
+  renderPatternAction,
+});
+
+async function openSentenceModal(
+  sentence: string,
+  label = '',
+  historyMode: 'reset' | 'push' | 'keep' = 'reset',
+): Promise<void> {
+  if (historyMode === 'push' && sentenceDialog.open && modalSentence) {
+    sentenceHistory.push({ kind: 'sentence', sentence: modalSentence, label: modalLabel });
+  } else if (historyMode === 'reset') {
+    sentenceHistory = [];
+  }
+  const seq = ++modalRenderSeq;
+  modalSentence = sentence;
+  modalLabel = label || 'Sentence breakdown';
+  sentenceDialogMeta.textContent = modalLabel;
+  sentenceDialogBack.classList.toggle('hidden', sentenceHistory.length === 0);
+  sentenceDialogJosa.href = josaLink(sentence);
+  if (!sentenceDialog.open) sentenceDialog.showModal();
+  modalInspector.clear();
+  const breakdowns = await requestAnalyzeOne(sentence);
+  if (seq !== modalRenderSeq) return;
+  modalBreakdowns = breakdowns;
+  modalInspector.setSentence(sentence, breakdowns, { highlightTerms: unknownHighlightTerms() });
+}
+
+async function detectCapabilities(): Promise<void> {
+  try {
+    const resp = await fetch('/api/capabilities');
+    if (resp.ok) {
+      const data = (await resp.json()) as { youtubeFetch?: boolean };
+      canFetchYoutube = Boolean(data.youtubeFetch);
+    }
+  } catch {
+    canFetchYoutube = false;
+  }
+  ytHint.textContent = canFetchYoutube
+    ? 'Local yt-dlp detected: pasting a YouTube URL fetches Korean captions automatically.'
+    : 'Fetches Korean captions via public Invidious (best-effort), or paste YouTube\'s "Show transcript" text.';
+
+  const initialV = new URLSearchParams(window.location.search).get('v');
+  if (initialV) {
+    const vid = parseYouTubeId(initialV);
+    if (vid) {
+      ytUrlInput.value = `https://www.youtube.com/watch?v=${vid}`;
+      void handleYouTubeSubmit(vid);
+    }
+  }
+}
+
+void detectCapabilities();
+
+const THEATER_EXPAND_PATH = 'M9 12H3m0 0l3.5-3.5M3 12l3.5 3.5M15 12h6m0 0l-3.5-3.5M21 12l-3.5 3.5';
+const THEATER_SHRINK_PATH = 'M3 12h6m0 0L5.5 8.5M9 12l-3.5 3.5M21 12h-6m0 0l3.5-3.5M15 12l3.5 3.5';
+
+function applyTheaterMode(): void {
+  const showToggle = activeTab === 'watch' && Boolean(activeVideoId);
+  watchTheaterBtn.classList.toggle('hidden', !showToggle);
+  const active = theaterMode && showToggle;
+  document.body.classList.toggle('theater-active', active);
+  watchTheaterBtn.classList.toggle('active', theaterMode);
+  watchTheaterBtn.setAttribute('aria-pressed', String(theaterMode));
+  const label = watchTheaterBtn.querySelector('span');
+  if (label) label.textContent = theaterMode ? 'Default' : 'Theater';
+  const iconPath = watchTheaterBtn.querySelector('svg path');
+  if (iconPath) iconPath.setAttribute('d', theaterMode ? THEATER_SHRINK_PATH : THEATER_EXPAND_PATH);
+}
+
+function setTab(tab: 'watch' | 'words' | 'review' | 'known'): void {
+  activeTab = tab;
+  const map = {
+    watch: [tabWatch, viewWatch],
+    words: [tabWords, viewWords],
+    review: [tabReview, viewReview],
+    known: [tabKnown, viewKnown],
+  } as const;
+  for (const [k, [btn, view]] of Object.entries(map)) {
+    const active = k === tab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+    view.classList.toggle('hidden', !active);
+  }
+  applyTheaterMode();
+  if (tab === 'watch') {
+    updateWatchVisibility();
+    void renderWatchCue();
+    if (activeVideoId && !yt.isLoaded()) {
+      void mountYouTube(activeVideoId);
+    }
+  }
+  if (tab === 'review') renderReview();
+  if (tab === 'known') renderKnownList();
+}
+
+async function mountYouTube(videoId: string, startSec = 0): Promise<void> {
+  activeVideoId = videoId;
+  ytPlaceholder.classList.add('hidden');
+  updateWatchVisibility();
+  applyTheaterMode();
+  try {
+    await yt.load(videoId, startSec);
+  } catch (err) {
+    showError(err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function handleYouTubeSubmit(videoId: string): Promise<void> {
+  clearError();
+  activeVideoId = videoId;
+  updateWatchVisibility();
+
+  ytLoadBtn.disabled = true;
+  ytLoadBtn.textContent = 'Fetching…';
+  try {
+    if (canFetchYoutube) {
+      const resp = await fetch(`/api/youtube?v=${encodeURIComponent(videoId)}`);
+      const data = (await resp.json()) as {
+        videoId?: string;
+        title?: string;
+        srt?: string;
+        enSrt?: string;
+        auto?: boolean;
+        error?: string;
+      };
+      if (!resp.ok || !data.srt) {
+        throw new Error(data.error || 'Failed to fetch YouTube subtitles.');
+      }
+      const label = data.auto ? `${data.title || videoId} (auto)` : data.title || videoId;
+      loadSource(data.srt, `youtube-${videoId}.ko.srt`, label, data.enSrt);
+    } else {
+      const fetched = await fetchYouTubeCaptionsViaInvidious(videoId);
+      const label = fetched.auto ? `${fetched.title} (auto)` : fetched.title;
+      loadSource(fetched.vtt, `youtube-${videoId}.ko.vtt`, label, fetched.enVtt);
+    }
+    if (activeTab === 'watch') {
+      void mountYouTube(videoId);
+    }
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    showError(
+      canFetchYoutube
+        ? reason
+        : `${reason} Video is loaded in Watch mode — paste YouTube's "Show transcript" text or drop an .srt file.`,
+    );
+    if (!canFetchYoutube) {
+      setTab('watch');
+      void mountYouTube(videoId);
+    }
+  } finally {
+    ytLoadBtn.disabled = false;
+    ytLoadBtn.textContent = 'Load YouTube';
+  }
+}
+
+function loadSource(rawText: string, filename = '', customTitle = '', enRaw = ''): void {
+  clearError();
+  const sentences = parseSubtitles(rawText, filename);
+  if (sentences.length === 0) {
+    showError('No Korean lines found in that input.');
+    return;
+  }
+  englishSentences = enRaw ? parseSubtitles(enRaw, 'en.vtt') : [];
+  const title = customTitle.trim() || titleFromFilename(filename || 'Episode');
+  if (!engineReady) {
+    pendingSource = { title, sentences };
+    statusEl.classList.remove('hidden');
+    statusEl.textContent = `Loading… (${sentences.length} lines queued)`;
+    return;
+  }
+  startAnalyze(title, sentences);
+}
+
+function startAnalyze(title: string, sentences: SubtitleSentence[]): void {
+  episodeTitle = title;
+  currentAnalyzeId = ++reqSeq;
+  progressBar.classList.remove('hidden');
+  progressFill.style.width = '5%';
+  progressText.textContent = `Analyzing ${sentences.length} lines…`;
+  worker.postMessage({ type: 'analyze', id: currentAnalyzeId, sentences });
+}
+
+function recomputeSheet(resetReview = false, preserveInspector = false): void {
+  if (!episodeIndex) return;
+  const knownSet = knownTermSet(knownItems);
+  currentSheet = buildSheet(episodeIndex, knownSet, {
+    size: Number(optSize.value) || 25,
+    order: (optOrder.value as SortOrder) || 'appearance',
+    skipLevel: optSkip3.checked ? 3 : 0,
+  });
+
+  if (resetReview) {
+    reviewQueue = [...currentSheet.reviewQueue];
+    reviewPos = 0;
+    reviewHistory = [];
+  } else {
+    reviewQueue = reviewQueue.filter((w, idx) => idx < reviewPos || !knownSet.has(w.term));
+  }
+
+  updateBadges();
+  renderSheet();
+  updateWatchVisibility();
+  renderWatchTranscript();
+  if (preserveInspector) {
+    const highlights = unknownHighlightTerms();
+    syncInspectorKnowButtons();
+    watchInspector.setHighlightTerms(highlights);
+    if (sentenceDialog.open) modalInspector.setHighlightTerms(highlights);
+  } else {
+    if (activeTab === 'watch') void renderWatchCue();
+    if (sentenceDialog.open && modalSentence && modalBreakdowns.length > 0) {
+      modalInspector.setSentence(modalSentence, modalBreakdowns, {
+        highlightTerms: unknownHighlightTerms(),
+      });
+    }
+  }
+  if (activeTab === 'review') renderReview();
+}
+
+function pushKnownToExtension(): void {
+  if (!extensionSyncActive) return;
+  window.postMessage({ type: 'banchan-ext-save', items: knownItems }, window.location.origin);
+}
+
+function onKnownChanged(preserveInspector = false, syncToExt = true): void {
+  if (syncToExt) pushKnownToExtension();
+  updateBadges();
+  if (episodeIndex) recomputeSheet(false, preserveInspector);
+  else if (preserveInspector) syncInspectorKnowButtons();
+  if (activeTab === 'known') renderKnownList();
+}
+
+function updateBadges(): void {
+  knownBadge.textContent = String(knownItems.length);
+  const remaining = Math.max(0, reviewQueue.length - reviewPos);
+  reviewBadge.textContent = String(remaining);
+  reviewBadge.classList.toggle('hidden', !episodeIndex || remaining === 0);
+}
+
+function jumpToSentenceInWatch(sentenceIdx: number): void {
+  if (!episodeIndex) return;
+  const sent = episodeIndex.sentences[sentenceIdx];
+  setTab('watch');
+  setActiveCue(sentenceIdx, true);
+  if (sent?.startSec !== undefined && activeVideoId) {
+    if (yt.isLoaded()) {
+      yt.seekTo(sent.startSec, true);
+    } else {
+      void mountYouTube(activeVideoId, sent.startSec);
+    }
+  }
+}
+
+function buildQuoteCell(
+  sentences: SubtitleSentence[],
+  sentenceIdx: number,
+  start: number,
+  end: number,
+  width?: number,
+): HTMLTableCellElement {
+  const td = el('td', 'col-quote');
+  const sent = sentences[sentenceIdx];
+  if (!sent) return td;
+
+  if (activeVideoId && sent.startSec !== undefined) {
+    const jump = el('button', 'jump-time-btn', `▶ ${formatTime(sent.time)}`);
+    jump.type = 'button';
+    jump.title = 'Jump to this line in Watch tab';
+    jump.onclick = () => jumpToSentenceInWatch(sentenceIdx);
+    td.appendChild(jump);
+  } else {
+    td.appendChild(el('span', 'time', `${formatTime(sent.time)} `));
+  }
+
+  const btn = el('button', 'quote-btn');
+  btn.type = 'button';
+  btn.title = 'Inspect full sentence breakdown';
+  btn.onclick = () => void openSentenceModal(sent.text, `${formatTime(sent.time)} · ${episodeTitle}`);
+
+  const ex = excerpt(sent.text, start, end, width);
+  if (ex.before) btn.append(document.createTextNode(ex.before));
+  if (ex.word) btn.appendChild(el('mark', '', ex.word));
+  if (ex.after) btn.append(document.createTextNode(ex.after));
+
+  td.appendChild(btn);
+  return td;
+}
+
+async function openEntryDetail(entryId: number, pushHistory = false): Promise<void> {
+  const detail = await requestDetail(entryId);
+  if (!detail) return;
+  if (pushHistory && activeDetailEntry && activeDetailEntry.id !== detail.id) {
+    detailHistory.push(activeDetailEntry);
+  } else if (!pushHistory) {
+    detailHistory = [];
+  }
+  activeDetailEntry = detail;
+  renderDetailDialog(detail);
+}
+
+function markOneKnown(term: string): void {
+  const { all } = addKnownTerms(knownItems, [term]);
+  knownItems = all;
+  onKnownChanged();
+}
+
+function renderSheet(): void {
+  if (!currentSheet) {
+    wordsEmpty.classList.remove('hidden');
+    sheetToolbar.classList.add('hidden');
+    sheetDoc.classList.add('hidden');
+    return;
+  }
+
+  wordsEmpty.classList.add('hidden');
+  sheetToolbar.classList.remove('hidden');
+  sheetDoc.classList.remove('hidden');
+
+  const s = currentSheet;
+  const pct =
+    s.coverage.totalOccurrences > 0
+      ? Math.round((s.coverage.coveredOccurrences / s.coverage.totalOccurrences) * 100)
+      : 0;
+
+  const frag = document.createDocumentFragment();
+  frag.appendChild(el('h1', '', episodeTitle));
+  frag.appendChild(
+    el(
+      'p',
+      'meta',
+      `${s.picked.length} of ${s.coverage.newWords} new words, ` +
+        `${s.coverage.coveredOccurrences} of their ${s.coverage.totalOccurrences} occurrences (${pct}%)`,
+    ),
+  );
+
+  if (s.coverage.allDictOccurrences > 0) {
+    const banner = el('div', 'comp-banner');
+    const textWrap = el('div');
+    const before = s.coverage.comprehensionBefore;
+    const after = s.coverage.comprehensionAfter;
+    textWrap.innerHTML =
+      after > before
+        ? `Comprehension: <strong>${before}%</strong> → <strong>${after}%</strong> after these ${s.picked.length} words`
+        : `Comprehension: <strong>${before}%</strong> of dictionary words known`;
+    banner.appendChild(textWrap);
+
+    const barWrap = el('div', 'comp-bar-wrap');
+    const barKnown = el('div', 'comp-bar-known');
+    barKnown.style.width = `${before}%`;
+    const barGain = el('div', 'comp-bar-gain');
+    barGain.style.width = `${Math.max(0, after - before)}%`;
+    barWrap.append(barKnown, barGain);
+    banner.appendChild(barWrap);
+    frag.appendChild(banner);
+  }
+
+  // Main word table
+  const table = el('table');
+  const thead = el('thead');
+  const headRow = el('tr');
+  for (const label of ['', 'Word', 'Meaning', '', 'First seen', '']) {
+    headRow.appendChild(el('th', '', label));
+  }
+  thead.appendChild(headRow);
+  table.appendChild(thead);
+
+  const tbody = el('tbody');
+  for (const w of s.picked) {
+    const tr = el('tr');
+
+    const tdLevel = el('td');
+    tdLevel.appendChild(el('span', `level lv-${w.level}`, stars(w.level)));
+    tr.appendChild(tdLevel);
+
+    const tdWord = el('td', 'col-word');
+    const ulCls = w.role ? ` word-ul-${w.role}` : '';
+    const wordBtn = el('button', `word-btn${ulCls}`, w.term);
+    wordBtn.type = 'button';
+    wordBtn.title = `${w.pos || 'Word'} — open KRDict entry`;
+    wordBtn.onclick = () => void openEntryDetail(w.entryId);
+    tdWord.appendChild(wordBtn);
+    if (w.hanja) {
+      tdWord.append(document.createTextNode(' '), el('span', 'hanja', w.hanja));
+    }
+    tr.appendChild(tdWord);
+
+    const tdMeaning = el('td', 'col-meaning');
+    tdMeaning.appendChild(el('span', '', w.gloss));
+    tr.appendChild(tdMeaning);
+
+    const tdCount = el('td');
+    tdCount.appendChild(el('span', 'count', `${w.count}x`));
+    tr.appendChild(tdCount);
+
+    tr.appendChild(buildQuoteCell(s.sentences, w.sentence, w.start, w.end));
+
+    const tdAct = el('td', 'col-action');
+    const knowBtn = el('button', 'know-btn', '✓');
+    knowBtn.type = 'button';
+    knowBtn.title = `Mark "${w.term}" as known`;
+    knowBtn.onclick = () => markOneKnown(w.term);
+    tdAct.appendChild(knowBtn);
+    tr.appendChild(tdAct);
+
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  frag.appendChild(table);
+
+  // Good lines
+  if (s.goodLines.length > 0) {
+    frag.appendChild(el('h2', '', 'Good lines'));
+    const glTable = el('table');
+    const glBody = el('tbody');
+    for (const line of s.goodLines) {
+      const tr = el('tr');
+      tr.appendChild(buildQuoteCell(s.sentences, line.sentence, line.start, line.end, GOOD_LINE_MAX));
+      glBody.appendChild(tr);
+    }
+    glTable.appendChild(glBody);
+    frag.appendChild(glTable);
+  }
+
+  // Grammar patterns
+  if (s.patterns.length > 0) {
+    frag.appendChild(el('h2', '', 'Grammar patterns'));
+    const pTable = el('table');
+    const pBody = el('tbody');
+    for (const pat of s.patterns as PatternStat[]) {
+      const tr = el('tr');
+      const tdLevel = el('td');
+      tdLevel.appendChild(el('span', `level lv-${pat.level}`, stars(pat.level)));
+      tr.appendChild(tdLevel);
+
+      const tdTerm = el('td', 'col-word');
+      const btn = el('button', 'word-btn word-ul-ending', pat.term);
+      btn.type = 'button';
+      btn.onclick = () => void openEntryDetail(pat.entryId);
+      tdTerm.appendChild(btn);
+      tr.appendChild(tdTerm);
+
+      tr.appendChild(el('td', 'col-meaning', pat.gloss));
+
+      const tdCount = el('td');
+      tdCount.appendChild(el('span', 'count', `${pat.count}x`));
+      tr.appendChild(tdCount);
+
+      tr.appendChild(buildQuoteCell(s.sentences, pat.sentence, pat.start, pat.end));
+
+      const tdAct = el('td', 'col-action');
+      const knowBtn = el('button', 'know-btn', '✓');
+      knowBtn.type = 'button';
+      knowBtn.title = `Mark "${pat.term}" as known`;
+      knowBtn.onclick = () => markOneKnown(pat.term);
+      tdAct.appendChild(knowBtn);
+      tr.appendChild(tdAct);
+
+      pBody.appendChild(tr);
+    }
+    pTable.appendChild(pBody);
+    frag.appendChild(pTable);
+  }
+
+  // Not in KRDict
+  if (s.noEntry.length > 0) {
+    frag.appendChild(el('h2', '', 'Not in the dictionary'));
+    const neTable = el('table');
+    const neBody = el('tbody');
+    for (const w of s.noEntry) {
+      const tr = el('tr');
+      const tdTerm = el('td', 'col-word');
+      tdTerm.appendChild(el('span', 'word-plain', w.term));
+      tr.appendChild(tdTerm);
+
+      const tdCount = el('td');
+      tdCount.appendChild(el('span', 'count', `${w.count}x`));
+      tr.appendChild(tdCount);
+
+      tr.appendChild(buildQuoteCell(s.sentences, w.sentence, w.start, w.end));
+
+      const tdAct = el('td', 'col-action');
+      const knowBtn = el('button', 'know-btn', '✓');
+      knowBtn.type = 'button';
+      knowBtn.title = `Mark "${w.term}" as known`;
+      knowBtn.onclick = () => markOneKnown(w.term);
+      tdAct.appendChild(knowBtn);
+      tr.appendChild(tdAct);
+
+      neBody.appendChild(tr);
+    }
+    neTable.appendChild(neBody);
+    frag.appendChild(neTable);
+  }
+
+  const footer = el('footer');
+  footer.innerHTML = CREDIT_HTML;
+  frag.appendChild(footer);
+
+  sheetDoc.replaceChildren(frag);
+}
+
+// WATCH TAB
+function updateWatchVisibility(): void {
+  const hasAnything = Boolean(episodeIndex || activeVideoId);
+  watchEmpty.classList.toggle('hidden', hasAnything);
+  watchLayout.classList.toggle('hidden', !hasAnything);
+  ytPlaceholder.classList.toggle('hidden', Boolean(activeVideoId));
+}
+
+function setActiveCue(idx: number, scrollSidebar = false): void {
+  if (!episodeIndex || episodeIndex.sentences.length === 0) return;
+  const clamped = Math.max(0, Math.min(episodeIndex.sentences.length - 1, idx));
+  const prevRow = transcriptRows[activeCueIdx];
+  if (prevRow) prevRow.classList.remove('active');
+  activeCueIdx = clamped;
+  const nextRow = transcriptRows[activeCueIdx];
+  if (nextRow) {
+    nextRow.classList.add('active');
+    if (scrollSidebar) {
+      nextRow.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }
+  void renderWatchCue();
+}
+
+function renderWatchTranscript(): void {
+  transcriptRows = [];
+  if (!episodeIndex) {
+    watchTranscriptMeta.textContent = '';
+    watchTranscript.replaceChildren();
+    return;
+  }
+  const knownSet = knownTermSet(knownItems);
+  const skip3 = optSkip3.checked;
+  const timing = lastAnalyzeMs > 0 ? ` · ${lastAnalyzeMs}ms` : '';
+  watchTranscriptMeta.textContent = `${episodeIndex.sentences.length} lines${timing}`;
+
+  const frag = document.createDocumentFragment();
+  episodeIndex.sentences.forEach((sent, idx) => {
+    const row = el('button', idx === activeCueIdx ? 'transcript-row active' : 'transcript-row');
+    row.type = 'button';
+    row.appendChild(el('span', 'transcript-time', formatTime(sent.time)));
+    row.appendChild(el('span', 'transcript-text', sent.text));
+
+    let unknownCount = 0;
+    for (const term of episodeIndex!.termsPerSentence[idx].keys()) {
+      if (knownSet.has(term)) continue;
+      const stat = wordByTerm.get(term);
+      if (skip3 && stat && stat.entryId >= 0 && stat.level >= 3) continue;
+      unknownCount += 1;
+    }
+    if (unknownCount > 0) {
+      row.appendChild(el('span', 'transcript-unknown', `${unknownCount}`));
+    }
+
+    row.onclick = () => {
+      setActiveCue(idx, false);
+      if (sent.startSec !== undefined && yt.isLoaded()) {
+        yt.seekTo(sent.startSec, true);
+      }
+    };
+    transcriptRows.push(row);
+    frag.appendChild(row);
+  });
+  watchTranscript.replaceChildren(frag);
+}
+
+async function renderWatchCue(): Promise<void> {
+  const seq = ++watchRenderSeq;
+  if (!episodeIndex || episodeIndex.sentences.length === 0) {
+    watchCueTime.textContent = '';
+    watchCueEmpty.textContent = activeVideoId
+      ? 'Drop a subtitle file or paste YouTube\'s transcript above to see synced Korean lines here.'
+      : '';
+    watchCueEmpty.classList.toggle('hidden', !activeVideoId);
+    watchInspector.clear();
+    watchJosaLink.classList.add('hidden');
+    watchPrevBtn.disabled = true;
+    watchNextBtn.disabled = true;
+    watchReplayBtn.disabled = true;
+    return;
+  }
+
+  watchCueEmpty.classList.add('hidden');
+  const sent = episodeIndex.sentences[activeCueIdx];
+  watchCueTime.textContent = `${formatTime(sent.time)} · ${activeCueIdx + 1} / ${episodeIndex.sentences.length}`;
+  watchPrevBtn.disabled = activeCueIdx <= 0;
+  watchNextBtn.disabled = activeCueIdx >= episodeIndex.sentences.length - 1;
+  watchReplayBtn.disabled = !yt.isLoaded() || sent.startSec === undefined;
+  watchJosaLink.href = josaLink(sent.text);
+  watchJosaLink.classList.remove('hidden');
+
+  const translation = findTranslationAtRange(englishSentences, sent.startSec, sent.endSec);
+  const breakdowns = await requestAnalyzeOne(sent.text);
+  if (seq !== watchRenderSeq) return;
+  watchInspector.setSentence(sent.text, breakdowns, {
+    highlightTerms: unknownHighlightTerms(),
+    translation: translation || undefined,
+    translationLabel: 'Translation (EN subtitle)',
+  });
+}
+
+function stepWatchCue(delta: -1 | 1): void {
+  if (!episodeIndex) return;
+  const next = Math.max(0, Math.min(episodeIndex.sentences.length - 1, activeCueIdx + delta));
+  setActiveCue(next, true);
+  const sent = episodeIndex.sentences[next];
+  if (sent?.startSec !== undefined && yt.isLoaded()) {
+    yt.seekTo(sent.startSec, true);
+  }
+}
+
+function replayWatchCue(): void {
+  if (!episodeIndex) return;
+  const sent = episodeIndex.sentences[activeCueIdx];
+  if (sent?.startSec !== undefined && yt.isLoaded()) {
+    yt.seekTo(sent.startSec, true);
+  }
+}
+
+// REVIEW SCREEN
+function renderReview(): void {
+  if (!episodeIndex || reviewQueue.length === 0) {
+    reviewEmpty.classList.remove('hidden');
+    reviewEmpty.innerHTML = episodeIndex
+      ? 'No unknown words left in this episode.'
+      : 'Load a video or subtitle file above to review its unknown words here.';
+    reviewCard.classList.add('hidden');
+    return;
+  }
+
+  if (reviewPos >= reviewQueue.length) {
+    reviewEmpty.classList.remove('hidden');
+    reviewEmpty.innerHTML =
+      'Done reviewing this episode! Switch to <strong>Words</strong> or <strong>Watch</strong> to see your updated list.';
+    reviewCard.classList.add('hidden');
+    return;
+  }
+
+  reviewEmpty.classList.add('hidden');
+  reviewCard.classList.remove('hidden');
+
+  const w = reviewQueue[reviewPos];
+  reviewProgress.textContent = `${reviewPos + 1} / ${reviewQueue.length}`;
+  reviewCount.textContent = `seen ${w.count}x`;
+
+  reviewBadges.replaceChildren();
+  if (w.pos) {
+    const roleCls = w.role ? ` role-${w.role}` : '';
+    reviewBadges.appendChild(el('span', `pos-pill${roleCls}`, w.pos));
+  }
+  if (w.level > 0) {
+    reviewBadges.appendChild(el('span', `lv-pill lv-bg-${w.level}`, stars(w.level)));
+  }
+
+  reviewTerm.textContent = w.term;
+  reviewTerm.className = w.role ? `review-term word-ul-${w.role}` : 'review-term';
+  reviewTts.classList.toggle('hidden', !hasTts);
+  reviewSpeakBtn.onclick = () => {
+    if (!speakKorean(w.term, false)) showError('No Korean TTS voice available in this browser.');
+  };
+  reviewSpeakSlowBtn.onclick = () => {
+    if (!speakKorean(w.term, true)) showError('No Korean TTS voice available in this browser.');
+  };
+
+  reviewHanja.textContent = w.hanja;
+  reviewGloss.textContent = w.entryId >= 0 ? w.gloss : 'not in KRDict';
+
+  const sent = episodeIndex.sentences[w.sentence];
+  reviewQuote.replaceChildren();
+  if (sent) {
+    reviewQuote.appendChild(el('span', 'time', formatTime(sent.time)));
+    const ex = excerpt(sent.text, w.start, w.end, 60);
+    if (ex.before) reviewQuote.append(document.createTextNode(ex.before));
+    if (ex.word) reviewQuote.appendChild(el('mark', '', ex.word));
+    if (ex.after) reviewQuote.append(document.createTextNode(ex.after));
+  }
+
+  reviewBackBtn.disabled = reviewHistory.length === 0;
+}
+
+function reviewMarkKnown(): void {
+  if (reviewPos >= reviewQueue.length) return;
+  const w = reviewQueue[reviewPos];
+  reviewHistory.push({ word: w, markedKnown: true });
+  reviewPos += 1;
+  const { all } = addKnownTerms(knownItems, [w.term]);
+  knownItems = all;
+  pushKnownToExtension();
+  recomputeSheet(false);
+  renderReview();
+}
+
+function reviewMarkUnknown(): void {
+  if (reviewPos >= reviewQueue.length) return;
+  const w = reviewQueue[reviewPos];
+  reviewHistory.push({ word: w, markedKnown: false });
+  reviewPos += 1;
+  updateBadges();
+  renderReview();
+}
+
+function reviewBack(): void {
+  const prev = reviewHistory.pop();
+  if (!prev) return;
+  reviewPos = Math.max(0, reviewPos - 1);
+  if (prev.markedKnown) {
+    knownItems = removeKnownTerm(knownItems, prev.word.term);
+    pushKnownToExtension();
+    recomputeSheet(false);
+  }
+  renderReview();
+}
+
+function formatKnownDate(iso: string): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return '';
+  const d = new Date(ms);
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) {
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  const sameYear = d.getFullYear() === now.getFullYear();
+  return d.toLocaleDateString(
+    [],
+    sameYear
+      ? { month: 'short', day: 'numeric' }
+      : { year: 'numeric', month: 'short', day: 'numeric' },
+  );
+}
+
+// KNOWN LIST
+function renderKnownList(): void {
+  const q = knownFilter.value.trim().toLowerCase();
+  const starredCount = knownItems.filter((item) => item.starred).length;
+  knownStarredBtn.classList.toggle('active', knownStarredOnly);
+  knownStarredBtn.setAttribute('aria-pressed', String(knownStarredOnly));
+  knownStarredBtn.textContent = starredCount > 0 ? `★ Starred (${starredCount})` : '★ Starred';
+
+  const filtered = knownItems.filter((item) => {
+    if (knownStarredOnly && !item.starred) return false;
+    if (q && !item.term.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  knownSummary.textContent =
+    q || knownStarredOnly
+      ? `${filtered.length} of ${knownItems.length} words`
+      : `${knownItems.length} known words`;
+
+  const frag = document.createDocumentFragment();
+  for (const item of filtered) {
+    const row = el('div', 'known-row');
+
+    const starBtn = el(
+      'button',
+      item.starred ? 'known-star-btn is-starred' : 'known-star-btn',
+      item.starred ? '★' : '☆',
+    );
+    starBtn.type = 'button';
+    starBtn.title = item.starred ? 'Unstar' : 'Star';
+    starBtn.setAttribute('aria-label', item.starred ? `Unstar ${item.term}` : `Star ${item.term}`);
+    starBtn.onclick = () => {
+      knownItems = toggleKnownStar(knownItems, item.term);
+      pushKnownToExtension();
+      renderKnownList();
+    };
+    row.appendChild(starBtn);
+
+    row.appendChild(el('span', 'known-term', item.term));
+    const dateSpan = el('span', 'known-date', formatKnownDate(item.date));
+    dateSpan.title = new Date(item.date).toLocaleString();
+    row.appendChild(dateSpan);
+
+    const rm = el('button', 'known-rm-btn', '✕');
+    rm.type = 'button';
+    rm.title = `Remove ${item.term}`;
+    rm.onclick = () => {
+      knownItems = removeKnownTerm(knownItems, item.term);
+      onKnownChanged();
+    };
+    row.appendChild(rm);
+    frag.appendChild(row);
+  }
+  if (filtered.length === 0) {
+    const emptyMsg = knownStarredOnly
+      ? 'No starred known words yet.'
+      : knownItems.length
+        ? 'No matches.'
+        : 'No known words yet.';
+    frag.appendChild(el('span', 'muted small', emptyMsg));
+  }
+  knownList.replaceChildren(frag);
+}
+
+// DETAIL DIALOG (rendered directly by josa-inspector)
+function renderDetailDialog(detail: EntryDetail | null): void {
+  if (!detail) return;
+  detailDialog.classList.add('detail-dialog-plain');
+  renderEntryDetail(detailContent, detail, {
+    lang: 'en',
+    onClose: () => {
+      activeDetailEntry = null;
+      detailHistory = [];
+      detailDialog.close();
+    },
+    onBack:
+      detailHistory.length > 0
+        ? () => {
+            const prev = detailHistory.pop();
+            if (prev) {
+              activeDetailEntry = prev;
+              renderDetailDialog(prev);
+            }
+          }
+        : undefined,
+    onSelectEntry: (id) => void openEntryDetail(id, true),
+    findByHanja: requestHanja,
+    onExampleClick: (ex) => {
+      sentenceHistory = [{ kind: 'detail', detail, detailStack: [...detailHistory] }];
+      activeDetailEntry = null;
+      detailHistory = [];
+      detailDialog.close();
+      void openSentenceModal(ex, `Example for ${detail.term}`, 'keep');
+    },
+    onTtsError: showError,
+    headerAction: makeKnownToggleButton(detail.term),
+  });
+  if (!detailDialog.open) detailDialog.showModal();
+}
+
+// CROSS-WINDOW RECEIVER (YouTube extension subtitles + extension storage sync)
+const ALLOWED_MESSAGE_ORIGIN = /^https:\/\/((www|m)\.)?(youtube\.com|youtu\.be)$/;
+
+window.addEventListener('message', (ev: MessageEvent) => {
+  if (ev.origin !== window.location.origin && !ALLOWED_MESSAGE_ORIGIN.test(ev.origin)) return;
+  const data = ev.data;
+  if (!data || typeof data !== 'object') return;
+
+  if (ev.origin === window.location.origin && data.type === 'banchan-ext-known' && Array.isArray(data.items)) {
+    extensionSyncActive = true;
+    knownStorageNote.textContent =
+      'Synced with Banchan extension storage (survives clearing browsing data).';
+    const incoming = (data.items as unknown[])
+      .filter(
+        (x): x is KnownWord =>
+          Boolean(x) &&
+          typeof x === 'object' &&
+          typeof (x as KnownWord).term === 'string' &&
+          typeof (x as KnownWord).date === 'string',
+      )
+      .map((x) => ({ term: x.term, date: x.date, starred: Boolean(x.starred) }));
+
+    if (data.replace) {
+      // Live update from another Banchan tab via chrome.storage.onChanged
+      knownItems = sortKnown(incoming);
+      saveKnown(knownItems);
+      onKnownChanged(true, false);
+    } else {
+      // Initial handshake: merge extension backup with localStorage, then push back if local had extra
+      const hadLocal = knownItems.length;
+      const { all } = mergeKnownLists(knownItems, incoming);
+      knownItems = all;
+      if (hadLocal > 0 && JSON.stringify(all) !== JSON.stringify(incoming)) {
+        pushKnownToExtension();
+      }
+      onKnownChanged(false, false);
+    }
+    return;
+  }
+
+  if (data.type !== 'banchan-subs' || typeof data.subtitles !== 'string') return;
+  const vid = typeof data.videoId === 'string' ? parseYouTubeId(data.videoId) : null;
+  if (vid) {
+    activeVideoId = vid;
+    ytUrlInput.value = `https://www.youtube.com/watch?v=${vid}`;
+  }
+  const filename = typeof data.filename === 'string' ? data.filename : 'youtube.ko.vtt';
+  const title = typeof data.title === 'string' ? data.title : '';
+  const enSubtitles = typeof data.enSubtitles === 'string' ? data.enSubtitles : '';
+  loadSource(data.subtitles, filename, title, enSubtitles);
+});
+
+window.postMessage({ type: 'banchan-ext-hello' }, window.location.origin);
+
+if (window.opener && window.opener !== window) {
+  try {
+    window.opener.postMessage({ type: 'banchan-ready' }, '*');
+  } catch {
+    // Ignore if opener is unreachable
+  }
+}
+
+// EVENT LISTENERS
+tabWatch.onclick = () => setTab('watch');
+tabWords.onclick = () => setTab('words');
+tabReview.onclick = () => setTab('review');
+tabKnown.onclick = () => setTab('known');
+
+toggleSourceBtn.onclick = () => {
+  const hidden = sourceBar.classList.toggle('hidden');
+  toggleSourceBtn.textContent = hidden ? 'Load new' : 'Close';
+  toggleSourceBtn.classList.toggle('active', !hidden);
+};
+
+pickFileBtn.onclick = () => fileInput.click();
+fileInput.onchange = async () => {
+  const file = fileInput.files?.[0];
+  if (!file) return;
+  loadSource(await file.text(), file.name);
+  fileInput.value = '';
+};
+
+dropzone.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  dropzone.classList.add('drag-over');
+});
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag-over'));
+dropzone.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  dropzone.classList.remove('drag-over');
+  const file = e.dataTransfer?.files?.[0];
+  if (file) loadSource(await file.text(), file.name);
+});
+
+ytForm.onsubmit = (e) => {
+  e.preventDefault();
+  const vid = parseYouTubeId(ytUrlInput.value);
+  if (!vid) {
+    showError('Enter a valid YouTube URL or 11-character video ID.');
+    return;
+  }
+  void handleYouTubeSubmit(vid);
+};
+
+togglePasteBtn.onclick = () => {
+  pastePanel.classList.toggle('hidden');
+  if (!pastePanel.classList.contains('hidden')) pasteInput.focus();
+};
+pasteCancelBtn.onclick = () => pastePanel.classList.add('hidden');
+pasteRunBtn.onclick = () => {
+  const text = pasteInput.value.trim();
+  if (!text) return;
+  pastePanel.classList.add('hidden');
+  loadSource(text, '', pasteTitle.value);
+};
+
+sampleBtn.onclick = () => loadSource(SAMPLE_SRT, 'sample-drama-ep01.ko.srt');
+
+optOrder.onchange = () => recomputeSheet(false);
+optSize.onchange = () => recomputeSheet(false);
+optSkip3.onchange = () => recomputeSheet(false);
+
+markSheetKnownBtn.onclick = () => {
+  if (!currentSheet || currentSheet.picked.length === 0) return;
+  const terms = currentSheet.picked.map((w) => w.term);
+  const { all } = addKnownTerms(knownItems, terms);
+  knownItems = all;
+  onKnownChanged();
+};
+
+watchPrevBtn.onclick = () => stepWatchCue(-1);
+watchNextBtn.onclick = () => stepWatchCue(1);
+watchReplayBtn.onclick = () => replayWatchCue();
+watchTheaterBtn.onclick = () => {
+  theaterMode = !theaterMode;
+  try {
+    localStorage.setItem(THEATER_KEY, theaterMode ? '1' : '0');
+  } catch {
+    // ignore storage errors
+  }
+  applyTheaterMode();
+};
+
+reviewKnownBtn.onclick = reviewMarkKnown;
+reviewUnknownBtn.onclick = reviewMarkUnknown;
+reviewBackBtn.onclick = reviewBack;
+
+document.addEventListener('keydown', (e) => {
+  if (detailDialog.open) return;
+  const tag = (e.target as HTMLElement | null)?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+  if (sentenceDialog.open) {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      modalInspector.stepWord(-1);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      modalInspector.stepWord(1);
+    } else if (e.shiftKey && e.key === 'ArrowUp') {
+      e.preventDefault();
+      modalInspector.stepEntry(-1);
+    } else if (e.shiftKey && e.key === 'ArrowDown') {
+      e.preventDefault();
+      modalInspector.stepEntry(1);
+    } else if (e.key === 'Enter') {
+      if (modalInspector.stepEntry(1)) e.preventDefault();
+    } else if (e.key === 'k' || e.key === 'K') {
+      const term = activeInspectorTerm(sentenceInspectorSlot);
+      if (term) {
+        e.preventDefault();
+        setTermKnown(term, true, true);
+      }
+    } else if (e.key === 'u' || e.key === 'U') {
+      const term = activeInspectorTerm(sentenceInspectorSlot);
+      if (term) {
+        e.preventDefault();
+        setTermKnown(term, false, true);
+      }
+    } else if (e.key === 'Escape' && modalInspector.closeDetail()) {
+      e.preventDefault();
+    }
+    return;
+  }
+
+  if (activeTab === 'review') {
+    if (e.key === 'k' || e.key === 'K') reviewMarkKnown();
+    else if (e.key === 'u' || e.key === 'U') reviewMarkUnknown();
+    else if (e.key === 'b' || e.key === 'B') reviewBack();
+  } else if (activeTab === 'watch') {
+    if (e.key === ' ') {
+      e.preventDefault();
+      yt.togglePlay();
+    } else if (e.key === 'r' || e.key === 'R') {
+      replayWatchCue();
+    } else if (e.key === 't' || e.key === 'T') {
+      if (watchInspector.toggleTranslation()) e.preventDefault();
+    } else if (e.key === 'k' || e.key === 'K') {
+      const term = activeInspectorTerm(watchInspectorSlot);
+      if (term) {
+        e.preventDefault();
+        setTermKnown(term, true, true);
+      }
+    } else if (e.key === 'u' || e.key === 'U') {
+      const term = activeInspectorTerm(watchInspectorSlot);
+      if (term) {
+        e.preventDefault();
+        setTermKnown(term, false, true);
+      }
+    } else if (e.key === 'Escape') {
+      if (watchInspector.closeDetail()) e.preventDefault();
+    } else if (e.shiftKey && e.key === 'ArrowUp') {
+      e.preventDefault();
+      watchInspector.stepEntry(-1);
+    } else if (e.shiftKey && e.key === 'ArrowDown') {
+      e.preventDefault();
+      watchInspector.stepEntry(1);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      yt.pause();
+      watchInspector.stepWord(-1);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      yt.pause();
+      watchInspector.stepWord(1);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      stepWatchCue(-1);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      stepWatchCue(1);
+    } else if (e.key === 'Enter') {
+      if (watchInspector.stepEntry(1)) e.preventDefault();
+    }
+  }
+});
+
+knownAddForm.onsubmit = (e) => {
+  e.preventDefault();
+  const raw = knownAddInput.value
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (raw.length === 0) return;
+  if (engineReady) {
+    knownAddStatus.textContent = 'Normalizing…';
+    worker.postMessage({ type: 'normalize', id: ++reqSeq, words: raw });
+  } else {
+    const { all, added } = addKnownTerms(knownItems, raw);
+    knownItems = all;
+    knownAddStatus.textContent = added.length ? `Added as typed: ${added.join(', ')}` : 'Already known.';
+    knownAddInput.value = '';
+    onKnownChanged();
+  }
+};
+
+knownFilter.oninput = renderKnownList;
+knownStarredBtn.onclick = () => {
+  knownStarredOnly = !knownStarredOnly;
+  renderKnownList();
+};
+
+knownImportBtn.onclick = () => knownImportInput.click();
+knownImportInput.onchange = async () => {
+  const file = knownImportInput.files?.[0];
+  if (!file) return;
+  try {
+    const incoming = parseKnownJson(await file.text());
+    const { all, added } = mergeKnownLists(knownItems, incoming);
+    knownItems = all;
+    knownAddStatus.textContent = `Imported ${added} new words (${incoming.length} in file).`;
+    onKnownChanged();
+  } catch (err) {
+    showError(err instanceof Error ? `Invalid JSON: ${err.message}` : 'Invalid JSON file.');
+  } finally {
+    knownImportInput.value = '';
+  }
+};
+
+knownExportBtn.onclick = () => {
+  const blob = new Blob([formatKnownJson(knownItems)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'banchan-known.json';
+  a.click();
+  URL.revokeObjectURL(url);
+};
+
+detailDialog.addEventListener('click', (e) => {
+  if (e.target === detailDialog) detailDialog.close();
+});
+
+sentenceDialogBack.onclick = () => {
+  const prev = sentenceHistory.pop();
+  if (!prev) return;
+  if (prev.kind === 'sentence') {
+    void openSentenceModal(prev.sentence, prev.label, 'keep');
+  } else {
+    sentenceDialog.close();
+    detailHistory = prev.detailStack;
+    activeDetailEntry = prev.detail;
+    renderDetailDialog(prev.detail);
+  }
+};
+sentenceDialogClose.onclick = () => sentenceDialog.close();
+sentenceDialog.addEventListener('close', () => {
+  sentenceHistory = [];
+  sentenceDialogBack.classList.add('hidden');
+});
+sentenceDialog.addEventListener('click', (e) => {
+  if (e.target === sentenceDialog) sentenceDialog.close();
+});
+
+applyTheaterMode();
+updateBadges();
+renderKnownList();
+
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}

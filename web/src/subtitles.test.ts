@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  findSentenceAtTime,
+  findTranslationAtRange,
+  formatTime,
+  parseSubtitles,
+  parseYouTubeId,
+  titleFromFilename,
+} from './subtitles.ts';
+
+describe('parseSubtitles', () => {
+  it('joins multi-cue sentences, preserves start/end seconds, and strips auto-caption repeats', () => {
+    const srt = [
+      '1',
+      '00:00:01,250 --> 00:00:03,000',
+      '[음악] >> - 너무 걱정돼',
+      '',
+      '2',
+      '00:00:03,000 --> 00:00:05,500',
+      '[음악] >> - 너무 걱정돼',
+      '진짜로.',
+      '',
+      '3',
+      '00:00:06,000 --> 00:00:08,100',
+      '<i>계약은 이미 끝났어요.</i>',
+    ].join('\n');
+
+    const res = parseSubtitles(srt, 'episode.srt');
+    assert.deepEqual(res, [
+      { time: '00:00:01', text: '너무 걱정돼 진짜로.', startSec: 1.25, endSec: 5.5 },
+      { time: '00:00:06', text: '계약은 이미 끝났어요.', startSec: 6, endSec: 8.1 },
+    ]);
+    assert.equal(findSentenceAtTime(res, 0.5), -1);
+    assert.equal(findSentenceAtTime(res, 2.0), 0);
+    assert.equal(findSentenceAtTime(res, 6.2), 1);
+  });
+
+  it('parses WebVTT with MM:SS timestamps and decodes HTML entities and &gt;&gt; markers', () => {
+    const vtt = [
+      'WEBVTT',
+      '',
+      '01:12.500 --> 01:14.000 align:center',
+      '&gt;&gt; <c>안녕하세요</c> &amp; &#39;반가워요&#39;!',
+    ].join('\n');
+    const res = parseSubtitles(vtt, 'ep.vtt');
+    assert.deepEqual(res, [{ time: '00:01:12', text: "안녕하세요 & '반가워요'!", startSec: 72.5, endSec: 74 }]);
+  });
+
+  it('parses ASS dialogue lines and strips override tags', () => {
+    const ass = [
+      '[Events]',
+      'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+      'Dialogue: 0,0:02:10.00,0:02:13.50,Default,,0,0,0,,{\\i1}눈치{\\i0} 좀 챙겨.\\N알았지?',
+    ].join('\n');
+    const res = parseSubtitles(ass, 'drama.ass');
+    assert.deepEqual(res, [
+      { time: '00:02:10', text: '눈치 좀 챙겨. 알았지?', startSec: 130, endSec: 133.5 },
+    ]);
+  });
+
+  it('parses copy-pasted YouTube transcripts with timestamps', () => {
+    const transcript = [
+      '0:07',
+      '디디와 함께하는 한국어 듣기',
+      '0:11',
+      '시작되었습니다.',
+      '1:02:15',
+      '여러분 어서 오세요.',
+    ].join('\n');
+    const res = parseSubtitles(transcript);
+    assert.deepEqual(res, [
+      { time: '00:00:07', text: '디디와 함께하는 한국어 듣기 시작되었습니다.', startSec: 7, endSec: 3735 },
+      { time: '01:02:15', text: '여러분 어서 오세요.', startSec: 3735, endSec: 3739 },
+    ]);
+  });
+
+  it('falls back to plain text lines', () => {
+    const res = parseSubtitles('첫 번째 문장.\n\n두 번째 문장.', 'notes.txt');
+    assert.deepEqual(res, [
+      { time: '#1', text: '첫 번째 문장.' },
+      { time: '#2', text: '두 번째 문장.' },
+    ]);
+  });
+
+  it('parses YouTube URLs and video IDs', () => {
+    assert.equal(parseYouTubeId('https://www.youtube.com/watch?v=Iks8Ud_J63s&t=42'), 'Iks8Ud_J63s');
+    assert.equal(parseYouTubeId('https://youtu.be/Iks8Ud_J63s'), 'Iks8Ud_J63s');
+    assert.equal(parseYouTubeId('https://youtube.com/shorts/Iks8Ud_J63s'), 'Iks8Ud_J63s');
+    assert.equal(parseYouTubeId('Iks8Ud_J63s'), 'Iks8Ud_J63s');
+    assert.equal(parseYouTubeId('not a url'), null);
+  });
+
+  it('matches overlapping English subtitle cues for a Korean sentence range', () => {
+    const en = [
+      { time: '00:00:01', text: 'First line.', startSec: 1.0, endSec: 3.5 },
+      { time: '00:00:04', text: 'Second line.', startSec: 4.0, endSec: 6.5 },
+      { time: '00:00:07', text: 'Third line.', startSec: 7.0, endSec: 9.0 },
+    ];
+    assert.equal(findTranslationAtRange(en, 1.2, 5.8), 'First line. Second line.');
+    assert.equal(findTranslationAtRange(en, 6.8, 8.8), 'Third line.');
+    assert.equal(findTranslationAtRange(en, 30, 32), '');
+  });
+
+  it('formats timestamps and titles cleanly', () => {
+    assert.equal(formatTime('00:03:12'), '03:12');
+    assert.equal(formatTime('01:03:12'), '01:03:12');
+    assert.equal(titleFromFilename('didi-buzzwords-2026.ko.srt'), 'didi-buzzwords-2026');
+  });
+});

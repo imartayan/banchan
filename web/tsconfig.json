@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable", "WebWorker"],
+    "types": ["vite/client"],
+    "noEmit": true,
+    "paths": {
+      "josa-engine": [
+        "./vendor/josa-engine/josa-engine.d.ts",
+        "../../josa/web/dist-engine/josa-engine.d.ts"
+      ],
+      "josa-inspector": [
+        "./vendor/josa-engine/josa-inspector.d.ts",
+        "../../josa/web/dist-engine/josa-inspector.d.ts"
+      ]
+    }
+  },
+  "include": ["src"],
+  "exclude": ["src/*.test.ts"]
+}

@@ -1,0 +1,67 @@
+name: Deploy Banchan Web to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "web/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+    inputs:
+      josa_engine_url:
+        description: "Optional override URL for josa-engine base (default: https://imartayan.github.io/josa/engine)"
+        required: false
+        default: "https://imartayan.github.io/josa/engine"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Fetch josa-engine and josa-inspector from Josa Pages
+        env:
+          ENGINE_BASE: ${{ inputs.josa_engine_url || 'https://imartayan.github.io/josa/engine' }}
+        run: |
+          mkdir -p web/vendor/josa-engine
+          for f in josa-engine.mjs josa-engine.d.ts josa-inspector.mjs josa-inspector.d.ts josa-inspector.css; do
+            curl -fSL -o "web/vendor/josa-engine/${f}" "${ENGINE_BASE}/${f}"
+          done
+
+      - name: Test, typecheck, and build
+        working-directory: web
+        run: |
+          npm ci
+          npm test
+          npm run typecheck
+          npm run build
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

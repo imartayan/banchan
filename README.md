@@ -1,0 +1,37 @@
+# Banchan
+
+Offline Korean video and subtitle study web app, powered by [Kiwi](https://github.com/bab2min/Kiwi), [한국어기초사전 (KRDict)](https://krdict.korean.go.kr) and [Josa](https://github.com/imartayan/josa). *반찬* are the small side dishes served before and alongside a Korean meal.
+
+- **Web:** [imartayan.github.io/banchan](https://imartayan.github.io/banchan/) (installable PWA, supports `?v=...` YouTube URL queries)
+
+Load a YouTube video, drop a subtitle file (`.srt`, `.vtt`, `.ass`) or paste a YouTube transcript to get:
+
+- synced YouTube playback (default and theater view) with live Josa sentence breakdowns: color-coded underlines for nouns, verbs, adjectives, particles and endings, soft highlights on words not yet in your known list, optional spoiler-free English subtitles (`t` to toggle) and [Papago](https://papago.naver.com) links
+- tap-through to full KRDict entries (definitions, Hanja families, related words, pronunciation, level stars, conjugation tables and clickable example sentences)
+- episode vocabulary list: top unknown words with comprehension estimate, "good lines" (sentences with a single unknown word), recurring grammar patterns and words not in KRDict
+- quick keyboard review (`k` known, `u` don't know, `b` back) to triage unknown words most frequent first
+- local known-words list (`localStorage`) with stars, filtering, JSON export/import and automatic lemma normalization (`걱정돼` -> `걱정되다`)
+- shared browser cache with [Josa](https://github.com/imartayan/josa) on GitHub Pages so the Kiwi model and KRDict database are downloaded once across both apps
+
+## Subtitles
+
+- Paste a YouTube URL to fetch Korean captions via public [Invidious](https://invidious.io) instances (best-effort), or paste YouTube's built-in "Show transcript" panel (timestamps preserved) or drop an `.srt`/`.vtt`/`.ass` file.
+- In local dev, pasting a YouTube URL fetches Korean and English captions automatically via [yt-dlp](https://github.com/yt-dlp/yt-dlp).
+
+## Build
+
+Requires Node.js and a built [Josa](https://github.com/imartayan/josa) checkout at `../josa` (providing `josa-engine`, `josa-inspector`, and `/josa/{kiwi_model,data,wasm}/*` for local dev). Uses [Vite](https://vite.dev/), [TypeScript](https://www.typescriptlang.org/), [kiwi-nlp](https://www.npmjs.com/package/kiwi-nlp) and [sql.js](https://github.com/sql-js/sql.js).
+
+```bash
+cd web
+npm install
+npm test
+npm run typecheck
+npm run dev
+```
+
+`npm run build` outputs a static site in `web/dist/` for GitHub Pages. To build without a sibling Josa checkout, place `josa-engine.{mjs,d.ts}` and `josa-inspector.{mjs,d.ts,css}` in `web/vendor/josa-engine/` (or set `JOSA_ENGINE_DIR`).
+
+## License
+
+Dictionary data is provided by the National Institute of Korean Language (국립국어원) under [CC BY-SA 2.0 KR](https://creativecommons.org/licenses/by-sa/2.0/kr/). [Kiwi](https://github.com/bab2min/Kiwi) is licensed under Apache 2.0, and the code in this repository is under the MIT license.

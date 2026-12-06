@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="28" fill="#1a4b7c"/>
+  <circle cx="64" cy="64" r="42" fill="#eef4fb"/>
+  <text x="64" y="80" text-anchor="middle" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="46" font-weight="700" fill="#1a4b7c">반</text>
+</svg>

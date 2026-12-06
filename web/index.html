@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#1a4b7c" />
+    <title>Banchan 반찬 — Watch and study Korean subtitles</title>
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-title">Banchan <span class="ko">반찬</span></span>
+        <span id="engine-status" class="status-pill">Loading…</span>
+      </div>
+      <nav class="tabs" role="tablist">
+        <button id="tab-watch" class="tab active" type="button" role="tab" aria-selected="true">Watch</button>
+        <button id="tab-words" class="tab" type="button" role="tab" aria-selected="false">Words</button>
+        <button id="tab-review" class="tab" type="button" role="tab" aria-selected="false">
+          Review <span id="review-badge" class="badge hidden">0</span>
+        </button>
+        <button id="tab-known" class="tab" type="button" role="tab" aria-selected="false">
+          Known <span id="known-badge" class="badge">0</span>
+        </button>
+      </nav>
+      <div class="topbar-actions">
+        <button
+          id="watch-theater-btn"
+          class="chip icon-chip theater-toggle hidden"
+          type="button"
+          aria-pressed="false"
+          title="Toggle theater view"
+        >
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M9 12H3m0 0l3.5-3.5M3 12l3.5 3.5M15 12h6m0 0l-3.5-3.5M21 12l-3.5 3.5" />
+          </svg>
+          <span>Theater</span>
+        </button>
+        <button id="toggle-source-btn" class="chip hidden" type="button">Load new</button>
+      </div>
+    </header>
+
+    <div id="progress-bar" class="progress-wrap">
+      <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+      <div id="progress-text" class="progress-text">Initializing Kiwi + KRDict…</div>
+    </div>
+
+    <div id="error-box" class="error-box hidden" role="alert"></div>
+
+    <main class="container">
+      <!-- SHARED SOURCE LOADER (visible when empty, toggled via "Load new" in topbar) -->
+      <section id="source-bar" class="source-bar">
+        <div id="source-controls" class="source-controls">
+          <form id="yt-form" class="yt-bar">
+            <input
+              id="yt-url-input"
+              class="text-input"
+              type="text"
+              placeholder="Paste YouTube URL or video ID…"
+            />
+            <button id="yt-load-btn" class="btn-primary" type="submit">Load YouTube</button>
+          </form>
+          <div id="yt-hint" class="muted small"></div>
+
+          <div id="dropzone" class="dropzone" tabindex="0">
+            <input id="file-input" type="file" accept=".srt,.vtt,.ass,.ssa,.txt" hidden />
+            <div class="dropzone-main">
+              <strong>Drop subtitles</strong> (.srt, .vtt, .ass) or
+              <button id="pick-file-btn" class="link-btn" type="button">browse</button>
+            </div>
+            <div class="dropzone-actions">
+              <button id="toggle-paste-btn" class="chip" type="button">Paste text / transcript</button>
+              <button id="sample-btn" class="chip" type="button">Try sample</button>
+            </div>
+          </div>
+
+          <div id="paste-panel" class="paste-panel hidden">
+            <input id="paste-title" class="text-input" type="text" placeholder="Title (optional, e.g. Episode 03)" />
+            <textarea
+              id="paste-input"
+              rows="5"
+              placeholder="Paste Korean subtitles (.srt/.vtt), YouTube &quot;Show transcript&quot; text, or plain Korean…"
+            ></textarea>
+            <div class="paste-actions">
+              <button id="paste-run-btn" class="btn-primary" type="button">Analyze</button>
+              <button id="paste-cancel-btn" class="chip" type="button">Cancel</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- WATCH VIEW (PRIMARY) -->
+      <section id="view-watch" class="view">
+        <div id="watch-empty" class="empty-card">
+          Paste a Korean YouTube link or drop a subtitle file above to watch with synced Josa breakdowns.
+        </div>
+
+        <div id="watch-layout" class="watch-layout hidden">
+          <div id="yt-player-wrap" class="yt-player-wrap">
+            <div class="yt-player-stage">
+              <div id="yt-player" class="yt-player"></div>
+              <div id="yt-placeholder" class="yt-placeholder">
+                <p>No YouTube video attached yet.</p>
+                <p class="muted small">Click <strong>Load new</strong> above and paste a YouTube URL to sync this transcript.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="watch-cue-card">
+            <div class="watch-cue-head">
+              <span id="watch-cue-time" class="muted small"></span>
+              <div class="watch-cue-controls">
+                <a id="watch-josa-link" class="chip link-chip hidden" target="_blank" rel="noopener">Josa ↗</a>
+                <button id="watch-prev-btn" class="chip" type="button" title="Previous line (↑)">↑ Prev</button>
+                <button id="watch-replay-btn" class="chip" type="button" title="Replay line (r)">↻ Replay</button>
+                <button id="watch-next-btn" class="chip" type="button" title="Next line (↓)">↓ Next</button>
+              </div>
+            </div>
+            <div id="watch-cue-empty" class="watch-cue-empty muted hidden"></div>
+            <div id="watch-inspector-slot" class="watch-inspector-slot"></div>
+            <p class="watch-hint">
+              <kbd>←</kbd>/<kbd>→</kbd> words · <kbd>↑</kbd>/<kbd>↓</kbd> lines · <kbd>Shift</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> entries · <kbd>k</kbd>/<kbd>u</kbd> known/unknown · <kbd>t</kbd> translation · <kbd>Space</kbd> play/pause · <kbd>r</kbd> replay · <kbd>Esc</kbd> close
+            </p>
+          </div>
+
+          <aside class="watch-sidebar">
+            <div class="watch-sidebar-head">
+              <strong>Transcript</strong>
+              <span id="watch-transcript-meta" class="muted small"></span>
+            </div>
+            <div id="watch-transcript" class="watch-transcript" lang="ko"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- WORDS VIEW (PRE-READING WORD LIST) -->
+      <section id="view-words" class="view hidden">
+        <div id="words-empty" class="empty-card">
+          Load a YouTube video or subtitle file above to see its key unknown words and grammar patterns.
+        </div>
+
+        <div id="sheet-toolbar" class="toolbar hidden">
+          <div class="toolbar-group">
+            <label class="field">
+              <span>Order</span>
+              <select id="opt-order">
+                <option value="appearance">First seen</option>
+                <option value="frequency">Most frequent</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Words</span>
+              <select id="opt-size">
+                <option value="15">15</option>
+                <option value="25" selected>25</option>
+                <option value="40">40</option>
+              </select>
+            </label>
+            <label class="check-field">
+              <input id="opt-skip-3" type="checkbox" />
+              <span>Skip ★★★</span>
+            </label>
+          </div>
+          <div class="toolbar-group">
+            <button id="mark-sheet-known-btn" class="chip" type="button" title="Add all words on this list to your known list">
+              Mark list known
+            </button>
+          </div>
+        </div>
+
+        <article id="sheet-doc" class="sheet-doc hidden" lang="ko"></article>
+      </section>
+
+      <!-- REVIEW VIEW -->
+      <section id="view-review" class="view hidden">
+        <div id="review-empty" class="empty-card">
+          Load a video or subtitle file above to review its unknown words here.
+        </div>
+        <div id="review-card" class="review-card hidden">
+          <div class="review-meta">
+            <span id="review-progress"></span>
+            <span id="review-count"></span>
+          </div>
+          <div class="review-badges" id="review-badges"></div>
+          <div class="review-term-wrap">
+            <div id="review-term" class="review-term" lang="ko"></div>
+            <div id="review-tts" class="review-tts hidden">
+              <button id="review-speak-btn" class="speak-btn" type="button" title="Pronounce" aria-label="Pronounce">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05A4.47 4.47 0 0 0 16.5 12zM14 3.23v2.06A7 7 0 0 1 19 12a7 7 0 0 1-5 6.71v2.06A9 9 0 0 0 21 12a9 9 0 0 0-7-8.77z"/>
+                </svg>
+              </button>
+              <button id="review-speak-slow-btn" class="speak-btn speak-label" type="button" title="Pronounce slowly" aria-label="Pronounce slowly">0.7×</button>
+            </div>
+          </div>
+          <div id="review-hanja" class="review-hanja"></div>
+          <div id="review-gloss" class="review-gloss"></div>
+          <div id="review-quote" class="review-quote" lang="ko"></div>
+          <div class="review-actions">
+            <button id="review-back-btn" class="chip" type="button">← Back <kbd>b</kbd></button>
+            <button id="review-unknown-btn" class="btn-secondary" type="button">Don't know <kbd>u</kbd></button>
+            <button id="review-known-btn" class="btn-primary" type="button">Known <kbd>k</kbd></button>
+          </div>
+          <p class="review-hint">Shortcuts: <kbd>k</kbd> known · <kbd>u</kbd> don't know · <kbd>b</kbd> back</p>
+        </div>
+      </section>
+
+      <!-- KNOWN WORDS VIEW -->
+      <section id="view-known" class="view hidden">
+        <div class="known-card">
+          <div class="known-head">
+            <div>
+              <h2>Known words</h2>
+              <p id="known-storage-note" class="muted">Stored locally in this browser, sorted by most recent first.</p>
+            </div>
+            <div class="known-io">
+              <input id="known-import-input" type="file" accept=".json,application/json" hidden />
+              <button id="known-import-btn" class="chip" type="button">Import JSON</button>
+              <button id="known-export-btn" class="chip" type="button">Export JSON</button>
+            </div>
+          </div>
+
+          <form id="known-add-form" class="known-add">
+            <input
+              id="known-add-input"
+              class="text-input"
+              type="text"
+              placeholder="Add words (any form: 걱정돼 → 걱정되다), space or comma separated…"
+            />
+            <button id="known-add-btn" class="btn-primary" type="submit">Add</button>
+          </form>
+          <div id="known-add-status" class="muted small"></div>
+
+          <div class="known-filter-row">
+            <div class="known-filter-controls">
+              <input id="known-filter" class="text-input" type="search" placeholder="Filter known words…" />
+              <button id="known-starred-btn" class="chip" type="button" aria-pressed="false">★ Starred</button>
+            </div>
+            <span id="known-summary" class="muted small"></span>
+          </div>
+          <div id="known-list" class="known-list" lang="ko"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ENTRY DETAIL MODAL -->
+    <dialog id="detail-dialog" class="detail-dialog">
+      <div id="detail-content"></div>
+    </dialog>
+
+    <!-- INLINE SENTENCE BREAKDOWN MODAL -->
+    <dialog id="sentence-dialog" class="detail-dialog sentence-dialog">
+      <div class="sentence-dialog-head">
+        <div class="sentence-dialog-left">
+          <button id="sentence-dialog-back" class="icon-btn hidden" type="button" aria-label="Back" title="Back">←</button>
+          <span id="sentence-dialog-meta" class="muted small"></span>
+        </div>
+        <div class="sentence-dialog-actions">
+          <a id="sentence-dialog-josa" class="chip link-chip" target="_blank" rel="noopener">Josa ↗</a>
+          <button id="sentence-dialog-close" class="icon-btn" type="button" aria-label="Close" title="Close (Esc)">✕</button>
+        </div>
+      </div>
+      <div id="sentence-inspector-slot"></div>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
