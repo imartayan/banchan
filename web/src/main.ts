@@ -171,6 +171,10 @@ const sentenceDialogJosa = $<HTMLAnchorElement>('sentence-dialog-josa');
 const sentenceDialogClose = $<HTMLButtonElement>('sentence-dialog-close');
 const sentenceInspectorSlot = $('sentence-inspector-slot');
 
+const helpBtn = $<HTMLButtonElement>('help-btn');
+const helpDialog = $<HTMLDialogElement>('help-dialog');
+const helpCloseBtn = $<HTMLButtonElement>('help-close-btn');
+
 let activeTab: 'watch' | 'words' | 'review' | 'known' = 'watch';
 let engineReady = false;
 let canFetchYoutube = false;
@@ -1494,7 +1498,7 @@ reviewUnknownBtn.onclick = reviewMarkUnknown;
 reviewBackBtn.onclick = reviewBack;
 
 document.addEventListener('keydown', (e) => {
-  if (detailDialog.open) return;
+  if (detailDialog.open || helpDialog.open) return;
   const tag = (e.target as HTMLElement | null)?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -1659,6 +1663,12 @@ sentenceDialog.addEventListener('close', () => {
 });
 sentenceDialog.addEventListener('click', (e) => {
   if (e.target === sentenceDialog) sentenceDialog.close();
+});
+
+helpBtn.onclick = () => helpDialog.showModal();
+helpCloseBtn.onclick = () => helpDialog.close();
+helpDialog.addEventListener('click', (e) => {
+  if (e.target === helpDialog) helpDialog.close();
 });
 
 applyTheaterMode();

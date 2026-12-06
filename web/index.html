@@ -48,6 +48,7 @@
           <span>Theater</span>
         </button>
         <button id="toggle-source-btn" class="chip hidden" type="button">Load new</button>
+        <button id="help-btn" class="chip" type="button" title="Help" aria-label="Help">?</button>
       </div>
     </header>
 
@@ -272,6 +273,101 @@
         </div>
       </div>
       <div id="sentence-inspector-slot"></div>
+    </dialog>
+
+    <!-- HELP MODAL -->
+    <dialog id="help-dialog" class="detail-dialog help-dialog">
+      <div class="help-head">
+        <h2>Help</h2>
+        <button id="help-close-btn" class="icon-btn" type="button" aria-label="Close" title="Close">✕</button>
+      </div>
+      <div class="help-body">
+        <div class="help-section">
+          <h3>Offline &amp; install (PWA)</h3>
+          <p>
+            Install this page as a web app (PWA) to launch it offline and keep the cache and known words persistent:
+          </p>
+          <p class="help-links">
+            <a href="https://support.google.com/chrome/answer/9658361" target="_blank" rel="noopener">Chrome</a>
+            · <a href="https://support.mozilla.org/en-US/kb/add-website-shortcut-home-screen-android" target="_blank" rel="noopener">Firefox (Android)</a>
+            · <a href="https://support.mozilla.org/en-US/kb/web-apps-firefox-windows" target="_blank" rel="noopener">Firefox (Windows)</a>
+            · <a href="https://support.apple.com/guide/iphone/bookmark-a-website-iph42ab2f3a7/ios" target="_blank" rel="noopener">Safari (iOS)</a>
+            · <a href="https://support.apple.com/en-us/104996" target="_blank" rel="noopener">Safari (macOS)</a>
+          </p>
+          <p class="help-note">
+            After the first load, Kiwi and KRDict run locally without network access and share their browser cache with
+            <a href="https://imartayan.github.io/josa/" target="_blank" rel="noopener">Josa</a>.
+          </p>
+        </div>
+
+        <div class="help-section">
+          <h3>Subtitles</h3>
+          <p>
+            Paste a YouTube URL to fetch Korean captions via public
+            <a href="https://invidious.io" target="_blank" rel="noopener">Invidious</a> instances (best-effort),
+            paste YouTube's built-in "Show transcript" text, or drop an <code>.srt</code>, <code>.vtt</code>,
+            or <code>.ass</code> file.
+          </p>
+        </div>
+
+        <div class="help-section">
+          <h3>Audio (TTS)</h3>
+          <p>
+            Pronunciation uses your system's offline Korean voice. If it sounds robotic or missing,
+            install a Korean voice in your OS settings:
+          </p>
+          <p class="help-links">
+            <a href="https://support.google.com/accessibility/android/answer/6006983" target="_blank" rel="noopener">Android</a>
+            · <a href="https://support.apple.com/guide/iphone/hear-whats-on-the-screen-or-typed-iph96b214f0/ios" target="_blank" rel="noopener">iOS</a>
+            · <a href="https://support.apple.com/guide/mac-help/change-the-voice-your-mac-uses-to-speak-text-mchlp2290/mac" target="_blank" rel="noopener">macOS</a>
+            · <a href="https://support.microsoft.com/en-us/education/learning-accelerators/download-languages-and-voices-for-immersive-reader-read-mode-and-read-aloud" target="_blank" rel="noopener">Windows</a>
+          </p>
+          <p class="help-note">
+            Web audio is disabled on Firefox for macOS due to a Firefox audio bug. Use Chrome or Safari for TTS on macOS.
+          </p>
+        </div>
+
+        <div class="help-section">
+          <h3>Shortcuts</h3>
+          <p>
+            <strong>Watch:</strong>
+            <kbd>↑</kbd> <kbd>↓</kbd> lines ·
+            <kbd>←</kbd> <kbd>→</kbd> words ·
+            <kbd>Shift</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> / <kbd>Enter</kbd> entries ·
+            <kbd>k</kbd> / <kbd>u</kbd> known / unknown ·
+            <kbd>t</kbd> translation ·
+            <kbd>Space</kbd> play / pause ·
+            <kbd>r</kbd> replay ·
+            <kbd>Esc</kbd> close
+          </p>
+          <p>
+            <strong>Review:</strong>
+            <kbd>k</kbd> known ·
+            <kbd>u</kbd> don't know ·
+            <kbd>b</kbd> back
+          </p>
+        </div>
+
+        <div class="help-section">
+          <h3>Data &amp; source</h3>
+          <p>
+            Powered by <a href="https://github.com/imartayan/josa" target="_blank" rel="noopener">Josa</a>,
+            <a href="https://github.com/bab2min/Kiwi" target="_blank" rel="noopener">Kiwi</a>,
+            and <a href="https://krdict.korean.go.kr" target="_blank" rel="noopener">KRDict</a>.
+            Known words stay in this browser and export/import as JSON.
+          </p>
+          <p class="help-note">
+            Source code: <a href="https://github.com/imartayan/banchan" target="_blank" rel="noopener">github.com/imartayan/banchan</a>
+          </p>
+          <p class="help-note">
+            Standalone breakdown: <a href="https://imartayan.github.io/josa/" target="_blank" rel="noopener">imartayan.github.io/josa</a>
+          </p>
+          <p class="help-note">
+            Dictionary data: National Institute of Korean Language (국립국어원),
+            <a href="https://creativecommons.org/licenses/by-sa/2.0/kr/" target="_blank" rel="noopener">CC BY-SA 2.0 KR</a>.
+          </p>
+        </div>
+      </div>
     </dialog>
 
     <script type="module" src="/src/main.ts"></script>
