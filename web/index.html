@@ -71,6 +71,7 @@
               placeholder="Paste YouTube URL or video ID…"
             />
             <button id="yt-load-btn" class="btn-primary" type="submit">Load YouTube</button>
+            <button id="yt-link-only-btn" class="chip hidden" type="button" title="Attach video without replacing the current transcript">Link video only</button>
           </form>
           <div id="yt-hint" class="muted small"></div>
 
@@ -112,8 +113,16 @@
             <div class="yt-player-stage">
               <div id="yt-player" class="yt-player"></div>
               <div id="yt-placeholder" class="yt-placeholder">
-                <p>No YouTube video attached yet.</p>
-                <p class="muted small">Click <strong>Load new</strong> above and paste a YouTube URL to sync this transcript.</p>
+                <p>Link a YouTube video to sync this transcript.</p>
+                <form id="yt-link-form" class="yt-link-form">
+                  <input
+                    id="yt-link-input"
+                    class="text-input"
+                    type="text"
+                    placeholder="Paste YouTube URL or video ID…"
+                  />
+                  <button class="btn-primary" type="submit">Link video</button>
+                </form>
               </div>
             </div>
           </div>

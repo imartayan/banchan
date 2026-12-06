@@ -103,6 +103,7 @@ const sampleBtn = $<HTMLButtonElement>('sample-btn');
 const ytForm = $<HTMLFormElement>('yt-form');
 const ytUrlInput = $<HTMLInputElement>('yt-url-input');
 const ytLoadBtn = $<HTMLButtonElement>('yt-load-btn');
+const ytLinkOnlyBtn = $<HTMLButtonElement>('yt-link-only-btn');
 const ytHint = $('yt-hint');
 const pastePanel = $('paste-panel');
 const pasteTitle = $<HTMLInputElement>('paste-title');
@@ -122,6 +123,8 @@ const watchEmpty = $('watch-empty');
 const watchLayout = $('watch-layout');
 const ytPlayerEl = $('yt-player');
 const ytPlaceholder = $('yt-placeholder');
+const ytLinkForm = $<HTMLFormElement>('yt-link-form');
+const ytLinkInput = $<HTMLInputElement>('yt-link-input');
 const watchCueTime = $('watch-cue-time');
 const watchPrevBtn = $<HTMLButtonElement>('watch-prev-btn');
 const watchReplayBtn = $<HTMLButtonElement>('watch-replay-btn');
@@ -262,6 +265,7 @@ function formatMB(bytes: number): string {
 
 function updateSourceBar(collapse = false): void {
   const hasSource = Boolean(episodeIndex || activeVideoId);
+  ytLinkOnlyBtn.classList.toggle('hidden', !episodeIndex);
   if (!hasSource) {
     toggleSourceBtn.classList.add('hidden');
     sourceBar.classList.remove('hidden');
@@ -617,9 +621,23 @@ async function mountYouTube(videoId: string, startSec = 0): Promise<void> {
   applyTheaterMode();
   try {
     await yt.load(videoId, startSec);
+    if (episodeIndex) {
+      const sent = episodeIndex.sentences[activeCueIdx];
+      watchReplayBtn.disabled = !yt.isLoaded() || sent?.startSec === undefined;
+    }
   } catch (err) {
     showError(err instanceof Error ? err.message : String(err));
   }
+}
+
+function linkYouTubeVideo(videoId: string): void {
+  clearError();
+  ytUrlInput.value = `https://www.youtube.com/watch?v=${videoId}`;
+  ytLinkInput.value = '';
+  const startSec = episodeIndex?.sentences[activeCueIdx]?.startSec ?? 0;
+  setTab('watch');
+  updateSourceBar(true);
+  void mountYouTube(videoId, startSec);
 }
 
 async function handleYouTubeSubmit(videoId: string): Promise<void> {
@@ -1452,6 +1470,25 @@ ytForm.onsubmit = (e) => {
     return;
   }
   void handleYouTubeSubmit(vid);
+};
+
+ytLinkOnlyBtn.onclick = () => {
+  const vid = parseYouTubeId(ytUrlInput.value);
+  if (!vid) {
+    showError('Enter a valid YouTube URL or 11-character video ID.');
+    return;
+  }
+  linkYouTubeVideo(vid);
+};
+
+ytLinkForm.onsubmit = (e) => {
+  e.preventDefault();
+  const vid = parseYouTubeId(ytLinkInput.value);
+  if (!vid) {
+    showError('Enter a valid YouTube URL or 11-character video ID.');
+    return;
+  }
+  linkYouTubeVideo(vid);
 };
 
 togglePasteBtn.onclick = () => {
