@@ -84,6 +84,7 @@ const tabWatch = $<HTMLButtonElement>('tab-watch');
 const tabWords = $<HTMLButtonElement>('tab-words');
 const tabReview = $<HTMLButtonElement>('tab-review');
 const tabKnown = $<HTMLButtonElement>('tab-known');
+const tabVideos = $<HTMLButtonElement>('tab-videos');
 const reviewBadge = $('review-badge');
 const knownBadge = $('known-badge');
 
@@ -91,6 +92,7 @@ const viewWatch = $('view-watch');
 const viewWords = $('view-words');
 const viewReview = $('view-review');
 const viewKnown = $('view-known');
+const viewVideos = $('view-videos');
 
 const toggleSourceBtn = $<HTMLButtonElement>('toggle-source-btn');
 const sourceBar = $('source-bar');
@@ -166,6 +168,11 @@ const knownFilter = $<HTMLInputElement>('known-filter');
 const knownStarredBtn = $<HTMLButtonElement>('known-starred-btn');
 const knownSummary = $('known-summary');
 const knownList = $('known-list');
+const videosClearBtn = $<HTMLButtonElement>('videos-clear-btn');
+const videosFilter = $<HTMLInputElement>('videos-filter');
+const videosStarredBtn = $<HTMLButtonElement>('videos-starred-btn');
+const videosSummary = $('videos-summary');
+const videosList = $('videos-list');
 
 const detailDialog = $<HTMLDialogElement>('detail-dialog');
 const detailContent = $('detail-content');
@@ -181,7 +188,20 @@ const helpBtn = $<HTMLButtonElement>('help-btn');
 const helpDialog = $<HTMLDialogElement>('help-dialog');
 const helpCloseBtn = $<HTMLButtonElement>('help-close-btn');
 
-let activeTab: 'watch' | 'words' | 'review' | 'known' = 'watch';
+type Tab = 'watch' | 'words' | 'review' | 'known' | 'videos';
+
+interface SavedVideo {
+  videoId: string;
+  title: string;
+  auto: boolean;
+  starred: boolean;
+  openedMs: number;
+}
+
+let activeTab: Tab = 'watch';
+let savedVideos: SavedVideo[] = [];
+let videosStarredOnly = false;
+let videosClearArmTimer = 0;
 let engineReady = false;
 let canFetchYoutube = false;
 let reqSeq = 1;
@@ -564,8 +584,13 @@ async function detectCapabilities(): Promise<void> {
   try {
     const resp = await fetch('/api/capabilities');
     if (resp.ok) {
-      const data = (await resp.json()) as { youtubeFetch?: boolean; knownFile?: boolean };
+      const data = (await resp.json()) as {
+        youtubeFetch?: boolean;
+        knownFile?: boolean;
+        videos?: boolean;
+      };
       canFetchYoutube = Boolean(data.youtubeFetch);
+      tabVideos.classList.toggle('hidden', !data.videos);
       if (data.knownFile) {
         knownItems = await enableKnownFileSync();
         knownStorageNote.textContent = "Saved in the app's data folder (banchan-known.json), sorted by most recent first.";
@@ -607,13 +632,14 @@ function applyTheaterMode(): void {
   if (iconPath) iconPath.setAttribute('d', theaterMode ? THEATER_SHRINK_PATH : THEATER_EXPAND_PATH);
 }
 
-function setTab(tab: 'watch' | 'words' | 'review' | 'known'): void {
+function setTab(tab: Tab): void {
   activeTab = tab;
   const map = {
     watch: [tabWatch, viewWatch],
     words: [tabWords, viewWords],
     review: [tabReview, viewReview],
     known: [tabKnown, viewKnown],
+    videos: [tabVideos, viewVideos],
   } as const;
   for (const [k, [btn, view]] of Object.entries(map)) {
     const active = k === tab;
@@ -631,6 +657,7 @@ function setTab(tab: 'watch' | 'words' | 'review' | 'known'): void {
   }
   if (tab === 'review') renderReview();
   if (tab === 'known') renderKnownList();
+  if (tab === 'videos') void refreshVideos();
 }
 
 async function mountYouTube(videoId: string, startSec = 0): Promise<void> {
@@ -1295,10 +1322,7 @@ function formatKnownDate(iso: string): string {
 // KNOWN LIST
 function renderKnownList(): void {
   const q = knownFilter.value.trim().toLowerCase();
-  const starredCount = knownItems.filter((item) => item.starred).length;
-  knownStarredBtn.classList.toggle('active', knownStarredOnly);
-  knownStarredBtn.setAttribute('aria-pressed', String(knownStarredOnly));
-  knownStarredBtn.textContent = starredCount > 0 ? `★ Starred (${starredCount})` : '★ Starred';
+  setStarredFilterBtn(knownStarredBtn, knownStarredOnly, knownItems.filter((item) => item.starred).length);
 
   const filtered = knownItems.filter((item) => {
     if (knownStarredOnly && !item.starred) return false;
@@ -1313,37 +1337,23 @@ function renderKnownList(): void {
 
   const frag = document.createDocumentFragment();
   for (const item of filtered) {
-    const row = el('div', 'known-row');
-
-    const starBtn = el(
-      'button',
-      item.starred ? 'known-star-btn is-starred' : 'known-star-btn',
-      item.starred ? '★' : '☆',
+    const row = starredRow(
+      item.starred,
+      el('span', 'known-term', item.term),
+      formatKnownDate(item.date),
+      new Date(item.date).toLocaleString(),
+      `Remove ${item.term}`,
     );
-    starBtn.type = 'button';
-    starBtn.title = item.starred ? 'Unstar' : 'Star';
-    starBtn.setAttribute('aria-label', item.starred ? `Unstar ${item.term}` : `Star ${item.term}`);
-    starBtn.onclick = () => {
+    row.star.onclick = () => {
       knownItems = toggleKnownStar(knownItems, item.term);
       pushKnownToExtension();
       renderKnownList();
     };
-    row.appendChild(starBtn);
-
-    row.appendChild(el('span', 'known-term', item.term));
-    const dateSpan = el('span', 'known-date', formatKnownDate(item.date));
-    dateSpan.title = new Date(item.date).toLocaleString();
-    row.appendChild(dateSpan);
-
-    const rm = el('button', 'known-rm-btn', '✕');
-    rm.type = 'button';
-    rm.title = `Remove ${item.term}`;
-    rm.onclick = () => {
+    row.remove.onclick = () => {
       knownItems = removeKnownTerm(knownItems, item.term);
       onKnownChanged();
     };
-    row.appendChild(rm);
-    frag.appendChild(row);
+    frag.appendChild(row.row);
   }
   if (filtered.length === 0) {
     const emptyMsg = knownStarredOnly
@@ -1354,6 +1364,94 @@ function renderKnownList(): void {
     frag.appendChild(el('span', 'muted small', emptyMsg));
   }
   knownList.replaceChildren(frag);
+}
+
+async function refreshVideos(): Promise<void> {
+  const resp = await fetch('/api/videos');
+  savedVideos = resp.ok ? ((await resp.json()) as SavedVideo[]) : [];
+  renderVideoList();
+}
+
+function renderVideoList(): void {
+  const q = videosFilter.value.trim().toLowerCase();
+  const starredCount = savedVideos.filter((v) => v.starred).length;
+  setStarredFilterBtn(videosStarredBtn, videosStarredOnly, starredCount);
+  videosClearBtn.disabled = starredCount === savedVideos.length;
+
+  const filtered = savedVideos.filter(
+    (v) => (!videosStarredOnly || v.starred) && (!q || v.title.toLowerCase().includes(q)),
+  );
+  videosSummary.textContent =
+    q || videosStarredOnly
+      ? `${filtered.length} of ${savedVideos.length} videos`
+      : `${savedVideos.length} saved videos`;
+
+  const frag = document.createDocumentFragment();
+  for (const video of filtered) {
+    const titleBtn = el('button', 'video-title', video.title);
+    titleBtn.type = 'button';
+    titleBtn.title = `Load ${video.title}`;
+    titleBtn.onclick = () => {
+      ytUrlInput.value = `https://www.youtube.com/watch?v=${video.videoId}`;
+      setTab('watch');
+      void handleYouTubeSubmit(video.videoId);
+    };
+    const row = starredRow(
+      video.starred,
+      titleBtn,
+      `${video.auto ? 'auto · ' : ''}${formatKnownDate(new Date(video.openedMs).toISOString())}`,
+      video.auto ? 'Korean auto-captions' : 'Uploader subtitles',
+      `Delete saved subtitles of ${video.title}`,
+    );
+    row.star.onclick = async () => {
+      video.starred = !video.starred;
+      await fetch(`/api/videos?v=${video.videoId}&starred=${video.starred ? 1 : 0}`, { method: 'POST' });
+      renderVideoList();
+    };
+    row.remove.onclick = async () => {
+      await fetch(`/api/videos?v=${video.videoId}`, { method: 'DELETE' });
+      savedVideos = savedVideos.filter((v) => v !== video);
+      renderVideoList();
+    };
+    frag.appendChild(row.row);
+  }
+  if (filtered.length === 0) {
+    const emptyMsg = videosStarredOnly
+      ? 'No starred videos yet.'
+      : savedVideos.length
+        ? 'No matches.'
+        : 'No saved videos yet.';
+    frag.appendChild(el('span', 'muted small', emptyMsg));
+  }
+  videosList.replaceChildren(frag);
+}
+
+/** Known and Videos list row: star, label, date, remove. */
+function starredRow(starred: boolean, label: HTMLElement, date: string, dateTitle: string, removeTitle: string) {
+  const row = el('div', 'known-row');
+  const star = el('button', starred ? 'known-star-btn is-starred' : 'known-star-btn', starred ? '★' : '☆');
+  star.type = 'button';
+  star.title = starred ? 'Unstar' : 'Star';
+  star.setAttribute('aria-label', `${star.title} ${label.textContent}`);
+  const dateSpan = el('span', 'known-date', date);
+  dateSpan.title = dateTitle;
+  const remove = el('button', 'known-rm-btn', '✕');
+  remove.type = 'button';
+  remove.title = removeTitle;
+  row.append(star, label, dateSpan, remove);
+  return { row, star, remove };
+}
+
+function setStarredFilterBtn(btn: HTMLButtonElement, active: boolean, starredCount: number): void {
+  btn.classList.toggle('active', active);
+  btn.setAttribute('aria-pressed', String(active));
+  btn.textContent = starredCount > 0 ? `★ Starred (${starredCount})` : '★ Starred';
+}
+
+function disarmVideosClear(): void {
+  clearTimeout(videosClearArmTimer);
+  videosClearArmTimer = 0;
+  videosClearBtn.textContent = 'Delete unstarred';
 }
 
 function popModalHistory(): void {
@@ -1455,6 +1553,24 @@ tabWatch.onclick = () => setTab('watch');
 tabWords.onclick = () => setTab('words');
 tabReview.onclick = () => setTab('review');
 tabKnown.onclick = () => setTab('known');
+tabVideos.onclick = () => setTab('videos');
+videosFilter.oninput = renderVideoList;
+videosStarredBtn.onclick = () => {
+  videosStarredOnly = !videosStarredOnly;
+  renderVideoList();
+};
+// Two-step confirm since native confirm() dialogs are unreliable in app webviews
+videosClearBtn.onclick = async () => {
+  if (!videosClearArmTimer) {
+    const unstarred = savedVideos.filter((v) => !v.starred).length;
+    videosClearBtn.textContent = `Delete ${unstarred} unstarred?`;
+    videosClearArmTimer = window.setTimeout(disarmVideosClear, 3000);
+    return;
+  }
+  disarmVideosClear();
+  await fetch('/api/videos', { method: 'DELETE' });
+  await refreshVideos();
+};
 
 toggleSourceBtn.onclick = () => {
   const hidden = sourceBar.classList.toggle('hidden');

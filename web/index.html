@@ -25,6 +25,7 @@
         <button id="tab-known" class="tab" type="button" role="tab" aria-selected="false">
           Known <span id="known-badge" class="badge">0</span>
         </button>
+        <button id="tab-videos" class="tab hidden" type="button" role="tab" aria-selected="false">Videos</button>
       </nav>
       <div class="topbar-actions">
         <button
@@ -267,6 +268,29 @@
             <span id="known-summary" class="muted small"></span>
           </div>
           <div id="known-list" class="known-list" lang="ko"></div>
+        </div>
+      </section>
+
+      <!-- SAVED VIDEOS VIEW (desktop app) -->
+      <section id="view-videos" class="view hidden">
+        <div class="known-card">
+          <div class="known-head">
+            <div>
+              <h2>Videos</h2>
+              <p class="muted">Videos with saved subtitles, most recently opened first.</p>
+            </div>
+            <div class="known-io">
+              <button id="videos-clear-btn" class="chip" type="button">Delete unstarred</button>
+            </div>
+          </div>
+          <div class="known-filter-row">
+            <div class="known-filter-controls">
+              <input id="videos-filter" class="text-input" type="search" placeholder="Filter videos…" />
+              <button id="videos-starred-btn" class="chip" type="button" aria-pressed="false">★ Starred</button>
+            </div>
+            <span id="videos-summary" class="muted small"></span>
+          </div>
+          <div id="videos-list" class="known-list"></div>
         </div>
       </section>
     </main>

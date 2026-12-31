@@ -7,6 +7,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::webview::NewWindowResponse;
 use tauri::{AssetResolver, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
@@ -103,9 +104,18 @@ fn handle(mut request: Request, ctx: &Ctx) {
         _ if !host_ok => Ok(Reply::Data(403, "text/plain".into(), b"Forbidden".to_vec())),
         "/api/capabilities" => Ok(json(
             200,
-            r#"{"youtubeFetch":true,"knownFile":true}"#.into(),
+            r#"{"youtubeFetch":true,"knownFile":true,"videos":true}"#.into(),
         )),
         "/api/youtube" => youtube_subs(query_param(query, "v"), &ctx.data_dir),
+        "/api/videos" if *request.method() == Method::Post => star_video(
+            query_param(query, "v"),
+            query_param(query, "starred") == Some("1"),
+            &ctx.data_dir,
+        ),
+        "/api/videos" if *request.method() == Method::Delete => {
+            delete_videos(query_param(query, "v"), &ctx.data_dir)
+        }
+        "/api/videos" => list_videos(&ctx.data_dir),
         "/api/known" if *request.method() == Method::Put => save_known(&mut request, &ctx.data_dir),
         "/api/known" => Ok(fs::read(ctx.data_dir.join(KNOWN_FILE)).map_or_else(
             |_| json(404, r#"{"error":"No known words file yet"}"#.into()),
@@ -227,18 +237,12 @@ fn prune_stale_versions(josa_dir: &Path, version: &str) {
 /// Fetches Korean (+ English) subtitles in one yt-dlp run, uploader tracks first, then
 /// Korean auto-captions. Cached on disk forever; WebVTT avoids needing ffmpeg.
 fn youtube_subs(video_id: Option<&str>, data_dir: &Path) -> Result<Reply, String> {
-    let video_id = video_id.unwrap_or_default();
-    if video_id.len() != 11
-        || !video_id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
-        return Ok(json(400, r#"{"error":"Invalid YouTube video ID"}"#.into()));
-    }
+    let Some(video_id) = video_id.filter(|v| is_video_id(v)) else {
+        return Ok(invalid_video_id());
+    };
     let dir = data_dir.join("subs");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let file = |ext: &str| dir.join(format!("{video_id}.{ext}"));
-    // Line 1: title, line 2: "<ko ext> <en ext>", non-empty only for uploader tracks
     let info_path = file("info.txt");
     if !info_path.exists() {
         let (info, error) = run_yt_dlp(&find_yt_dlp(data_dir)?, video_id, &dir.join(video_id))?;
@@ -250,7 +254,28 @@ fn youtube_subs(video_id: Option<&str>, data_dir: &Path) -> Result<Reply, String
         }
         fs::write(&info_path, info).map_err(|e| e.to_string())?;
     }
+    // The mtime orders the video list by last opened
+    let _ = File::options()
+        .write(true)
+        .open(&info_path)
+        .and_then(|f| f.set_modified(SystemTime::now()));
     let info = fs::read_to_string(&info_path).map_err(|e| e.to_string())?;
+    let (title, auto, has_en) = parse_info(&info, video_id);
+    let read = |ext: &str| fs::read_to_string(file(ext)).ok();
+    let body = serde_json::json!({
+        "videoId": video_id,
+        "title": title,
+        "srt": read("ko.vtt"),
+        // Auto "en" captions are machine translations of the Korean track
+        "enSrt": if has_en { read("en.vtt") } else { None },
+        "auto": auto,
+    });
+    Ok(json(200, body.to_string()))
+}
+
+/// `info.txt` line 1: title, line 2: "<ko ext> <en ext>", non-empty only for uploader tracks.
+/// Returns the title, whether Korean is auto-captions, and whether uploader English exists.
+fn parse_info<'a>(info: &'a str, video_id: &'a str) -> (&'a str, bool, bool) {
     let mut lines = info.lines();
     let title = lines.next().unwrap_or(video_id);
     let (ko_ext, en_ext) = lines
@@ -258,16 +283,72 @@ fn youtube_subs(video_id: Option<&str>, data_dir: &Path) -> Result<Reply, String
         .unwrap_or_default()
         .split_once(' ')
         .unwrap_or_default();
-    let read = |ext: &str| fs::read_to_string(file(ext)).ok();
-    let body = serde_json::json!({
-        "videoId": video_id,
-        "title": title,
-        "srt": read("ko.vtt"),
-        // Auto "en" captions are machine translations of the Korean track
-        "enSrt": if en_ext.is_empty() { None } else { read("en.vtt") },
-        "auto": ko_ext.is_empty(),
-    });
-    Ok(json(200, body.to_string()))
+    (title, ko_ext.is_empty(), !en_ext.is_empty())
+}
+
+/// Cached videos, most recently opened first.
+fn list_videos(data_dir: &Path) -> Result<Reply, String> {
+    let dir = data_dir.join("subs");
+    let mut videos = Vec::new();
+    for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(video_id) = name.strip_suffix(".info.txt") else {
+            continue;
+        };
+        let Ok(info) = fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        let opened_ms = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis() as u64);
+        let (title, auto, _) = parse_info(&info, video_id);
+        let starred = dir.join(format!("{video_id}.starred")).exists();
+        let video = serde_json::json!({
+            "videoId": video_id, "title": title, "auto": auto, "starred": starred, "openedMs": opened_ms,
+        });
+        videos.push((opened_ms, video));
+    }
+    videos.sort_by_key(|(opened_ms, _)| std::cmp::Reverse(*opened_ms));
+    let list: Vec<_> = videos.into_iter().map(|(_, video)| video).collect();
+    Ok(json(200, serde_json::Value::from(list).to_string()))
+}
+
+fn star_video(video_id: Option<&str>, starred: bool, data_dir: &Path) -> Result<Reply, String> {
+    let Some(video_id) = video_id.filter(|v| is_video_id(v)) else {
+        return Ok(invalid_video_id());
+    };
+    let marker = data_dir.join("subs").join(format!("{video_id}.starred"));
+    let _ = if starred {
+        fs::write(marker, "")
+    } else {
+        fs::remove_file(marker)
+    };
+    Ok(json(200, "{}".into()))
+}
+
+/// Deletes one video's cached files, or those of every unstarred video when `video_id` is absent.
+fn delete_videos(video_id: Option<&str>, data_dir: &Path) -> Result<Reply, String> {
+    if video_id.is_some_and(|v| !is_video_id(v)) {
+        return Ok(invalid_video_id());
+    }
+    let dir = data_dir.join("subs");
+    for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some((id, _)) = name.split_once('.') else {
+            continue;
+        };
+        let delete = video_id.map_or_else(
+            || !dir.join(format!("{id}.starred")).exists(),
+            |video_id| id == video_id,
+        );
+        if delete {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    Ok(json(200, "{}".into()))
 }
 
 /// Returns stdout and the last error line, if any.
@@ -367,6 +448,17 @@ fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
     query
         .split('&')
         .find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='))
+}
+
+fn is_video_id(video_id: &str) -> bool {
+    video_id.len() == 11
+        && video_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn invalid_video_id() -> Reply {
+    json(400, r#"{"error":"Invalid YouTube video ID"}"#.into())
 }
 
 fn is_safe_path(path: &str) -> bool {

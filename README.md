@@ -12,6 +12,7 @@ Load a YouTube video, drop a subtitle file (`.srt`, `.vtt`, `.ass`) or paste a Y
 - episode vocabulary list: top unknown words with comprehension estimate, "good lines" (sentences with a single unknown word), recurring grammar patterns and words not in KRDict
 - quick keyboard review (`k` known, `u` don't know, `b` back) to triage unknown words most frequent first
 - local known-words list (`localStorage`) with stars, filtering, JSON export/import and automatic lemma normalization (`걱정돼` -> `걱정되다`)
+- desktop app: list of previously loaded videos with stars, filtering, one-click reload and deletion of unstarred ones
 - shared browser cache with [Josa](https://github.com/imartayan/josa) on GitHub Pages so the Kiwi model and KRDict database are downloaded once across both apps
 
 ## Subtitles
