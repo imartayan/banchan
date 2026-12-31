@@ -4,6 +4,7 @@ import type { Breakdown, DictSummary, EngineMeta, EntryDetail, MatchedPattern, P
 import { createSentenceInspector, hasTts, renderEntryDetail, speakKorean } from 'josa-inspector';
 import {
   addKnownTerms,
+  enableKnownFileSync,
   formatKnownJson,
   hasKnownTerm,
   knownTermSet,
@@ -563,8 +564,13 @@ async function detectCapabilities(): Promise<void> {
   try {
     const resp = await fetch('/api/capabilities');
     if (resp.ok) {
-      const data = (await resp.json()) as { youtubeFetch?: boolean };
+      const data = (await resp.json()) as { youtubeFetch?: boolean; knownFile?: boolean };
       canFetchYoutube = Boolean(data.youtubeFetch);
+      if (data.knownFile) {
+        knownItems = await enableKnownFileSync();
+        knownStorageNote.textContent = "Saved in the app's data folder (banchan-known.json), sorted by most recent first.";
+        onKnownChanged(false, false);
+      }
     }
   } catch {
     canFetchYoutube = false;

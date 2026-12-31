@@ -63,8 +63,21 @@ export function loadKnown(): KnownWord[] {
   }
 }
 
+let knownFileSync = false;
+
 export function saveKnown(items: KnownWord[]): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(sortKnown(items)));
+  const json = JSON.stringify(sortKnown(items));
+  localStorage.setItem(STORAGE_KEY, json);
+  if (knownFileSync) void fetch('/api/known', { method: 'PUT', body: json });
+}
+
+/** Desktop app: the on-disk file is the source of truth and localStorage a cache of it. */
+export async function enableKnownFileSync(): Promise<KnownWord[]> {
+  knownFileSync = true;
+  const resp = await fetch('/api/known');
+  if (resp.ok) localStorage.setItem(STORAGE_KEY, await resp.text());
+  else saveKnown(loadKnown());
+  return loadKnown();
 }
 
 export function hasKnownTerm(items: readonly KnownWord[], term: string): boolean {

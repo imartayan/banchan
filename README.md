@@ -3,6 +3,7 @@
 Offline Korean video and subtitle study web app, powered by [Kiwi](https://github.com/bab2min/Kiwi), [한국어기초사전 (KRDict)](https://krdict.korean.go.kr) and [Josa](https://github.com/imartayan/josa). *반찬* are the small side dishes served before and alongside a Korean meal.
 
 - **Web:** [imartayan.github.io/banchan](https://imartayan.github.io/banchan/) (installable PWA, supports `?v=...` YouTube URL queries)
+- **Desktop:** [Tauri](https://tauri.app) app for macOS, Windows and Linux that keeps the model, dictionary, subtitles and known words on disk, and fetches YouTube captions with [yt-dlp](https://github.com/yt-dlp/yt-dlp)
 
 Load a YouTube video, drop a subtitle file (`.srt`, `.vtt`, `.ass`) or paste a YouTube transcript to get:
 
@@ -17,6 +18,7 @@ Load a YouTube video, drop a subtitle file (`.srt`, `.vtt`, `.ass`) or paste a Y
 
 - Paste a YouTube URL to fetch Korean captions via public [Invidious](https://invidious.io) instances (best-effort), or paste YouTube's built-in "Show transcript" panel (timestamps preserved) or drop an `.srt`/`.vtt`/`.ass` file.
 - In local dev, pasting a YouTube URL fetches Korean and English captions automatically via [yt-dlp](https://github.com/yt-dlp/yt-dlp).
+- The desktop app downloads the official standalone yt-dlp on first use, updates it on each launch, and caches every video's captions on disk.
 
 ## Build
 
@@ -31,6 +33,18 @@ npm run dev
 ```
 
 `npm run build` outputs a static site in `web/dist/` for GitHub Pages. To build without a sibling Josa checkout, place `josa-engine.{mjs,d.ts}` and `josa-inspector.{mjs,d.ts,css}` in `web/vendor/josa-engine/` (or set `JOSA_ENGINE_DIR`).
+
+### Desktop app
+
+Requires [Rust](https://www.rust-lang.org/tools/install) and the [Tauri prerequisites](https://tauri.app/start/prerequisites/), plus `web/vendor/josa-engine/` as above.
+
+```bash
+cd desktop
+npm --prefix ../web run build && cargo run   # dev build embedding web/dist
+npx @tauri-apps/cli@2 build --bundles app    # target/release/bundle/macos/Banchan.app
+```
+
+The app serves the web UI on `http://127.0.0.1:41837` inside a native webview, so YouTube embeds work and storage survives browser cleanups. Data lives in the platform app data folder (`~/Library/Application Support/io.github.imartayan.banchan` on macOS): `josa/` (Kiwi model, KRDict DB, WASM, downloaded once from Josa's GitHub Pages), `subs/`, `yt-dlp_*` and `banchan-known.json`.
 
 ## License
 

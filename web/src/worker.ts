@@ -1,4 +1,4 @@
-import { ASSET_PATHS, initEngine, type Engine } from 'josa-engine';
+import { initEngine, type Engine } from 'josa-engine';
 import { CONTENT_TAGS, buildEpisodeIndex } from './sheet.ts';
 import type { SubtitleSentence } from './subtitles.ts';
 
@@ -6,20 +6,12 @@ let engine: Engine | null = null;
 
 const post = (msg: unknown) => (self as unknown as Worker).postMessage(msg);
 
-function withSlash(url: string): string {
-  return url.endsWith('/') ? url : `${url}/`;
-}
-
 self.onmessage = async (ev: MessageEvent) => {
   const msg = ev.data;
   try {
     if (msg.type === 'init') {
-      const base = withSlash(String(msg.josaBaseUrl));
       engine = await initEngine({
-        baseUrl: base,
-        modelBaseUrl: new URL(ASSET_PATHS.modelDir, base).href,
-        dbUrl: new URL(ASSET_PATHS.db, base).href,
-        wasmBaseUrl: new URL('wasm/', base).href,
+        baseUrl: String(msg.josaBaseUrl),
         onProgress: (p) => post({ type: 'progress', ...p }),
       });
       post({ type: 'ready', meta: engine.meta });

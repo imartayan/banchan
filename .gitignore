@@ -5,3 +5,5 @@ samples/
 web/node_modules/
 web/dist/
 web/vendor/
+desktop/target/
+desktop/gen/
