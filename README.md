@@ -3,7 +3,7 @@
 Offline Korean video and subtitle study web app, powered by [Kiwi](https://github.com/bab2min/Kiwi), [한국어기초사전 (KRDict)](https://krdict.korean.go.kr) and [Josa](https://github.com/imartayan/josa). *반찬* are the small side dishes served before and alongside a Korean meal.
 
 - **Web:** [imartayan.github.io/banchan](https://imartayan.github.io/banchan/) (installable PWA, supports `?v=...` YouTube URL queries)
-- **Desktop:** [Tauri](https://tauri.app) app for macOS, Windows and Linux that keeps the model, dictionary, subtitles and known words on disk, and fetches YouTube captions with [yt-dlp](https://github.com/yt-dlp/yt-dlp)
+- **Desktop:** [Tauri](https://tauri.app) app on [GitHub Releases](https://github.com/imartayan/banchan/releases) (macOS, Windows, Linux) that keeps the model, dictionary, subtitles and known words on disk, and fetches YouTube captions with [yt-dlp](https://github.com/yt-dlp/yt-dlp) (unsigned; on macOS run `xattr -cr /Applications/Banchan.app` once)
 
 Load a YouTube video, drop a subtitle file (`.srt`, `.vtt`, `.ass`) or paste a YouTube transcript to get:
 

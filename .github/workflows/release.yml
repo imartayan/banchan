@@ -1,0 +1,106 @@
+name: Release Desktop App
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        type: string
+      josa_engine_url:
+        description: "Optional override URL for josa-engine base"
+        required: false
+        default: "https://imartayan.github.io/josa/engine"
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  publish-tauri:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            bundles: dmg
+          - platform: ubuntu-22.04
+            bundles: deb,appimage
+          - platform: windows-latest
+            bundles: nsis
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop -> target
+
+      - name: Install Linux Tauri dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Fetch josa-engine and josa-inspector from Josa Pages
+        shell: bash
+        env:
+          ENGINE_BASE: ${{ inputs.josa_engine_url || 'https://imartayan.github.io/josa/engine' }}
+        run: |
+          mkdir -p web/vendor/josa-engine
+          for f in josa-engine.mjs josa-engine.d.ts josa-inspector.mjs josa-inspector.d.ts josa-inspector.css; do
+            curl -fSL -o "web/vendor/josa-engine/${f}" "${ENGINE_BASE}/${f}"
+          done
+
+      - name: Test, typecheck, and build web assets
+        working-directory: web
+        run: |
+          npm ci
+          npm test
+          npm run typecheck
+          npm run build
+
+      - name: Sync version from release tag
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const ver = (process.env.RELEASE_TAG || "").replace(/^v/, "");
+            if (!/^\d+\.\d+\.\d+/.test(ver)) process.exit(0);
+            const p = "desktop/tauri.conf.json";
+            const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
+            cfg.version = ver;
+            fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n");
+          '
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: desktop
+          tauriScript: npx --yes @tauri-apps/cli@2
+          args: --bundles ${{ matrix.bundles }}
+          tagName: ${{ env.RELEASE_TAG }}
+          releaseName: Banchan ${{ env.RELEASE_TAG }}
+          releaseBody: |
+            Desktop builds for macOS (Apple Silicon), Linux (`.deb` / `.AppImage`), and Windows (`.exe`).
+
+            These builds are unsigned:
+            - **macOS:** after dragging `Banchan.app` to Applications, run `xattr -cr /Applications/Banchan.app` once if Gatekeeper blocks launch.
+            - **Windows:** click **More info -> Run anyway** on SmartScreen.
+          releaseDraft: false
+          prerelease: false
