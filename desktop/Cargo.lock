@@ -123,6 +123,7 @@ dependencies = [
 name = "banchan"
 version = "0.1.0"
 dependencies = [
+ "josa-kiwid",
  "objc2",
  "objc2-foundation",
  "serde_json",
@@ -1477,6 +1478,17 @@ checksum = "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2"
 dependencies = [
  "getrandom 0.4.4",
  "libc",
+]
+
+[[package]]
+name = "josa-kiwid"
+version = "0.1.0"
+source = "git+https://github.com/imartayan/josa?tag=v1.2.0#574c0f2bb5542875f981080fce855f47a3b3dc6a"
+dependencies = [
+ "libloading",
+ "serde",
+ "serde_json",
+ "tiny_http",
 ]
 
 [[package]]

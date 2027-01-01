@@ -81,6 +81,9 @@ impl Read for TeeToFile {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--kiwid") {
+        std::process::exit(josa_kiwid::run(std::env::args().skip(2)));
+    }
     tauri::Builder::default()
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
