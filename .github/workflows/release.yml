@@ -30,11 +30,14 @@ jobs:
           - platform: macos-latest
             bundles: dmg
           - platform: ubuntu-22.04
-            bundles: deb,appimage
+            bundles: deb,rpm,appimage
           - platform: windows-latest
             bundles: nsis
 
     runs-on: ${{ matrix.platform }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -57,7 +60,6 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - name: Fetch josa-engine and josa-inspector from Josa Pages
-        shell: bash
         env:
           ENGINE_BASE: ${{ inputs.josa_engine_url || 'https://imartayan.github.io/josa/engine' }}
         run: |
@@ -75,7 +77,6 @@ jobs:
           npm run build
 
       - name: Sync version from release tag
-        shell: bash
         run: |
           node -e '
             const fs = require("fs");
@@ -97,7 +98,7 @@ jobs:
           tagName: ${{ env.RELEASE_TAG }}
           releaseName: Banchan ${{ env.RELEASE_TAG }}
           releaseBody: |
-            Desktop builds for macOS (Apple Silicon), Linux (`.deb` / `.AppImage`), and Windows (`.exe`).
+            Desktop builds for macOS (Apple Silicon), Linux (`.deb` / `.rpm` / `.AppImage`), and Windows (`.exe`).
 
             These builds are unsigned:
             - **macOS:** after dragging `Banchan.app` to Applications, run `xattr -cr /Applications/Banchan.app` once if Gatekeeper blocks launch.
