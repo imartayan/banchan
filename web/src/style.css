@@ -1451,8 +1451,10 @@ kbd {
   .tab {
     flex: 1;
     justify-content: center;
-    padding: 6px 6px;
-    font-size: 13px;
+    padding: 6px 4px;
+    gap: 4px;
+    font-size: 12.5px;
+    white-space: nowrap;
   }
 
   .container {

@@ -3,6 +3,14 @@ import 'josa-inspector/style.css';
 import type { Breakdown, DictSummary, EngineMeta, EntryDetail, MatchedPattern, Piece } from 'josa-engine';
 import { createSentenceInspector, hasTts, renderEntryDetail, speakKorean } from 'josa-inspector';
 import {
+  type SavedVideo,
+  deleteWebVideo,
+  getWebVideo,
+  listWebVideos,
+  saveWebVideo,
+  starWebVideo,
+} from './videos.ts';
+import {
   addKnownTerms,
   enableKnownFileSync,
   formatKnownJson,
@@ -192,20 +200,14 @@ const helpTtsVoice = $<HTMLSelectElement>('help-tts-voice');
 
 type Tab = 'watch' | 'words' | 'review' | 'known' | 'videos';
 
-interface SavedVideo {
-  videoId: string;
-  title: string;
-  auto: boolean;
-  starred: boolean;
-  openedMs: number;
-}
-
 let activeTab: Tab = 'watch';
 let savedVideos: SavedVideo[] = [];
 let videosStarredOnly = false;
 let videosClearArmTimer = 0;
 let engineReady = false;
 let canFetchYoutube = false;
+let hasDesktopVideos = false;
+let lastRawSource: { srt: string; enSrt: string; title: string; auto: boolean } | null = null;
 let reqSeq = 1;
 let currentAnalyzeId = 0;
 let pendingSource: { title: string; sentences: SubtitleSentence[] } | null = null;
@@ -649,7 +651,7 @@ async function detectCapabilities(): Promise<void> {
         ttsVoices?: { id: string; label: string }[];
       };
       canFetchYoutube = Boolean(data.youtubeFetch);
-      tabVideos.classList.toggle('hidden', !data.videos);
+      hasDesktopVideos = Boolean(data.videos);
       if (data.nativeTts) enableNativeTts(data.ttsVoices ?? []);
       if (data.knownFile) {
         knownItems = await enableKnownFileSync();
@@ -743,6 +745,9 @@ function linkYouTubeVideo(videoId: string): void {
   const startSec = episodeIndex?.sentences[activeCueIdx]?.startSec ?? 0;
   setTab('watch');
   updateSourceBar(true);
+  if (!hasDesktopVideos && lastRawSource) {
+    void saveWebVideo({ videoId, ...lastRawSource });
+  }
   void mountYouTube(videoId, startSec);
 }
 
@@ -768,11 +773,11 @@ async function handleYouTubeSubmit(videoId: string): Promise<void> {
         throw new Error(data.error || 'Failed to fetch YouTube subtitles.');
       }
       const label = data.auto ? `${data.title || videoId} (auto)` : data.title || videoId;
-      loadSource(data.srt, `youtube-${videoId}.ko.srt`, label, data.enSrt);
+      loadSource(data.srt, `youtube-${videoId}.ko.srt`, label, data.enSrt, Boolean(data.auto));
     } else {
       const fetched = await fetchYouTubeCaptionsViaInvidious(videoId);
       const label = fetched.auto ? `${fetched.title} (auto)` : fetched.title;
-      loadSource(fetched.vtt, `youtube-${videoId}.ko.vtt`, label, fetched.enVtt);
+      loadSource(fetched.vtt, `youtube-${videoId}.ko.vtt`, label, fetched.enVtt, fetched.auto);
     }
     if (activeTab === 'watch') {
       void mountYouTube(videoId);
@@ -794,7 +799,7 @@ async function handleYouTubeSubmit(videoId: string): Promise<void> {
   }
 }
 
-function loadSource(rawText: string, filename = '', customTitle = '', enRaw = ''): void {
+function loadSource(rawText: string, filename = '', customTitle = '', enRaw = '', auto = false): void {
   clearError();
   const sentences = parseSubtitles(rawText, filename);
   if (sentences.length === 0) {
@@ -803,6 +808,11 @@ function loadSource(rawText: string, filename = '', customTitle = '', enRaw = ''
   }
   englishSentences = enRaw ? parseSubtitles(enRaw, 'en.vtt') : [];
   const title = customTitle.trim() || titleFromFilename(filename || 'Episode');
+  const cleanTitle = title.replace(/\s*\(auto\)$/, '');
+  lastRawSource = { srt: rawText, enSrt: enRaw, title: cleanTitle, auto };
+  if (!hasDesktopVideos && activeVideoId) {
+    void saveWebVideo({ videoId: activeVideoId, ...lastRawSource });
+  }
   if (!engineReady) {
     pendingSource = { title, sentences };
     statusEl.classList.remove('hidden');
@@ -1427,9 +1437,25 @@ function renderKnownList(): void {
 }
 
 async function refreshVideos(): Promise<void> {
-  const resp = await fetch('/api/videos');
-  savedVideos = resp.ok ? ((await resp.json()) as SavedVideo[]) : [];
+  if (hasDesktopVideos) {
+    const resp = await fetch('/api/videos');
+    savedVideos = resp.ok ? ((await resp.json()) as SavedVideo[]) : [];
+  } else {
+    savedVideos = await listWebVideos();
+  }
   renderVideoList();
+}
+
+async function openSavedWebVideo(videoId: string): Promise<void> {
+  const saved = await getWebVideo(videoId);
+  if (!saved) {
+    void handleYouTubeSubmit(videoId);
+    return;
+  }
+  activeVideoId = saved.videoId;
+  const label = saved.auto ? `${saved.title} (auto)` : saved.title;
+  loadSource(saved.srt, `youtube-${saved.videoId}.ko.vtt`, label, saved.enSrt ?? '', saved.auto);
+  void mountYouTube(saved.videoId);
 }
 
 function renderVideoList(): void {
@@ -1454,10 +1480,16 @@ function renderVideoList(): void {
     openBtn.onclick = () => {
       ytUrlInput.value = `https://www.youtube.com/watch?v=${video.videoId}`;
       setTab('watch');
-      void handleYouTubeSubmit(video.videoId);
+      if (hasDesktopVideos) {
+        void handleYouTubeSubmit(video.videoId);
+      } else {
+        void openSavedWebVideo(video.videoId);
+      }
     };
     const thumb = el('img', 'video-thumb');
-    thumb.src = `/api/thumb?v=${video.videoId}`;
+    thumb.src = hasDesktopVideos
+      ? `/api/thumb?v=${video.videoId}`
+      : `https://i.ytimg.com/vi/${video.videoId}/mqdefault.jpg`;
     thumb.alt = '';
     thumb.width = 64;
     thumb.height = 36;
@@ -1473,11 +1505,19 @@ function renderVideoList(): void {
     );
     row.star.onclick = async () => {
       video.starred = !video.starred;
-      await fetch(`/api/videos?v=${video.videoId}&starred=${video.starred ? 1 : 0}`, { method: 'POST' });
+      if (hasDesktopVideos) {
+        await fetch(`/api/videos?v=${video.videoId}&starred=${video.starred ? 1 : 0}`, { method: 'POST' });
+      } else {
+        await starWebVideo(video.videoId, video.starred);
+      }
       renderVideoList();
     };
     row.remove.onclick = async () => {
-      await fetch(`/api/videos?v=${video.videoId}`, { method: 'DELETE' });
+      if (hasDesktopVideos) {
+        await fetch(`/api/videos?v=${video.videoId}`, { method: 'DELETE' });
+      } else {
+        await deleteWebVideo(video.videoId);
+      }
       savedVideos = savedVideos.filter((v) => v !== video);
       renderVideoList();
     };
@@ -1603,7 +1643,8 @@ window.addEventListener('message', (ev: MessageEvent) => {
   const filename = typeof data.filename === 'string' ? data.filename : 'youtube.ko.vtt';
   const title = typeof data.title === 'string' ? data.title : '';
   const enSubtitles = typeof data.enSubtitles === 'string' ? data.enSubtitles : '';
-  loadSource(data.subtitles, filename, title, enSubtitles);
+  const isAuto = Boolean(data.auto) || /\(auto\)$/.test(title);
+  loadSource(data.subtitles, filename, title, enSubtitles, isAuto);
 });
 
 window.postMessage({ type: 'banchan-ext-hello' }, window.location.origin);
@@ -1636,7 +1677,11 @@ videosClearBtn.onclick = async () => {
     return;
   }
   disarmVideosClear();
-  await fetch('/api/videos', { method: 'DELETE' });
+  if (hasDesktopVideos) {
+    await fetch('/api/videos', { method: 'DELETE' });
+  } else {
+    await deleteWebVideo();
+  }
   await refreshVideos();
 };
 
