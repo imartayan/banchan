@@ -113,6 +113,7 @@
               <span id="watch-cue-time" class="muted small"></span>
               <div class="watch-cue-controls">
                 <a id="watch-josa-link" class="chip link-chip hidden" target="_blank" rel="noopener">Josa ↗</a>
+                <button id="watch-anki-btn" class="chip hidden" type="button" title="Add sentence card to Anki">+ Anki</button>
                 <button id="watch-prev-btn" class="chip" type="button" title="Previous line (↑)">↑ Prev</button>
                 <button id="watch-replay-btn" class="chip" type="button" title="Replay line (r)">↻ Replay</button>
                 <button id="watch-next-btn" class="chip" type="button" title="Next line (↓)">↓ Next</button>
@@ -120,7 +121,26 @@
             </div>
             <div id="watch-cue-empty" class="watch-cue-empty muted hidden"></div>
             <div id="watch-sentence-slot" class="watch-sentence-slot"></div>
-            <div id="watch-footer-slot" class="watch-footer-slot"></div>
+            <details id="watch-translation-box" class="web-translation-box hidden">
+              <summary id="watch-translation-summary" class="web-translation-summary">Sentence translation</summary>
+              <div class="web-translation-body">
+                <div id="watch-translation-text" class="web-translation-text hidden"></div>
+                <div id="watch-translation-note" class="web-translation-note hidden">Approximate offline translation.</div>
+                <div id="watch-translation-status" class="web-translation-status hidden"></div>
+                <button id="watch-translation-dl" class="chip web-translation-dl hidden" type="button">
+                  Download offline translation (~48 MB)
+                </button>
+                <div class="web-translation-footer">
+                  <a id="watch-papago-link" class="web-papago-link" target="_blank" rel="noopener">Translate sentence in Papago ↗</a>
+                  <button
+                    id="watch-translation-unload"
+                    class="web-translation-unload hidden"
+                    type="button"
+                    title="Free ~430 MB translator memory (stays cached locally)"
+                  >Unload model</button>
+                </div>
+              </div>
+            </details>
             <p class="watch-hint">
               <kbd>←</kbd>/<kbd>→</kbd> words · <kbd>↑</kbd>/<kbd>↓</kbd> lines · <kbd>Shift</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> entries · <kbd>k</kbd>/<kbd>u</kbd> known/unknown · <kbd>t</kbd> translation · <kbd>Space</kbd> play/pause · <kbd>r</kbd> replay · <kbd>Esc</kbd> close
             </p>
@@ -205,6 +225,7 @@
           <div id="review-quote" class="review-quote" lang="ko"></div>
           <div class="review-actions">
             <button id="review-back-btn" class="chip" type="button">← Back <kbd>b</kbd></button>
+            <button id="review-anki-btn" class="chip hidden" type="button" title="Add card to Anki">+ Anki</button>
             <button id="review-unknown-btn" class="btn-secondary" type="button">Don't know <kbd>u</kbd></button>
             <button id="review-known-btn" class="btn-primary" type="button">Known <kbd>k</kbd></button>
           </div>
@@ -366,7 +387,51 @@
         </div>
 
         <div class="help-section">
+          <h3>Offline translation (KO → EN)</h3>
+          <div class="help-anki-status-row">
+            <span id="help-translate-status" class="help-note">Checking cache…</span>
+            <div class="help-btn-group">
+              <button id="help-translate-btn" class="chip" type="button">Download</button>
+              <button id="help-translate-unload-btn" class="chip hidden" type="button">Unload</button>
+            </div>
+          </div>
+          <p class="help-note">
+            Powered by Mozilla Bergamot (Firefox Translations, ~48 MB downloaded once and shared with Josa Desktop). Used when a video has no English subtitles and for Anki cards.
+          </p>
+        </div>
+
+        <div class="help-section">
+          <h3>Anki (AnkiConnect)</h3>
+          <div class="help-anki-status-row">
+            <span id="help-anki-status" class="help-note">Checking AnkiConnect…</span>
+            <button id="help-anki-refresh" class="chip" type="button">Reconnect</button>
+          </div>
+          <div id="help-anki-controls" class="help-anki-controls hidden">
+            <label>
+              <span>Deck</span>
+              <select id="help-anki-deck"></select>
+            </label>
+            <label>
+              <span>Card style</span>
+              <select id="help-anki-type">
+                <option value="word">Word (Korean → Meaning + example)</option>
+                <option value="sentence">Sentence (Sentence → Breakdown + meaning)</option>
+              </select>
+            </label>
+          </div>
+          <p class="help-note">
+            Requires Anki running with the
+            <a href="https://ankiweb.net/shared/info/2055492159" target="_blank" rel="noopener">AnkiConnect</a>
+            add-on (code <code>2055492159</code>).
+          </p>
+        </div>
+
+        <div class="help-section">
           <h3>Data &amp; source</h3>
+          <label id="help-josa-app-wrap" class="help-check hidden">
+            <input id="help-josa-app" type="checkbox" />
+            <span>Open Josa links in Josa Desktop (<code>josa://</code>)</span>
+          </label>
           <p>
             Powered by <a href="https://github.com/imartayan/josa" target="_blank" rel="noopener">Josa</a>,
             <a href="https://github.com/bab2min/Kiwi" target="_blank" rel="noopener">Kiwi</a>,

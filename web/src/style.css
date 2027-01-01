@@ -524,15 +524,98 @@ textarea {
   margin-top: 10px;
 }
 
-.watch-footer-slot {
+.web-translation-box {
   margin-top: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 14px;
 }
 
-.watch-footer-slot:has(> .papago-bar.ji-hidden):has(> .translation-box.ji-hidden) {
+.web-translation-summary {
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--accent);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+}
+
+.web-translation-summary::-webkit-details-marker {
   display: none;
+}
+
+.web-translation-summary::after {
+  content: '▾';
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.web-translation-box[open] > .web-translation-summary::after {
+  content: '▴';
+}
+
+.web-translation-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.web-translation-text {
+  font-size: 0.94rem;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.web-translation-note {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.web-translation-status {
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.web-translation-dl {
+  align-self: flex-start;
+}
+
+.web-translation-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.web-papago-link {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.web-papago-link:hover {
+  text-decoration: underline;
+}
+
+.web-translation-unload {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: 0.78rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.web-translation-unload:hover {
+  color: var(--text);
+  text-decoration: underline;
 }
 
 .comp-banner {
@@ -1336,7 +1419,8 @@ kbd {
   font-weight: 600;
 }
 
-.help-tts-voice select {
+.help-tts-voice select,
+.help-anki-controls select {
   font: inherit;
   font-size: 13px;
   padding: 4px 8px;
@@ -1344,6 +1428,66 @@ kbd {
   border: 1px solid var(--border);
   background: var(--paper);
   color: var(--text);
+}
+
+.help-anki-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+
+.help-btn-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.help-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.help-anki-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.help-anki-controls label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.help-anki-controls label span {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.help-anki-controls select {
+  flex: 1;
+  min-width: 0;
+  max-width: 290px;
+}
+
+.detail-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chip.is-known {
+  background: #ecfdf3;
+  color: #166534;
+  border-color: #bbf7d0;
 }
 
 .inspector-know-btn {

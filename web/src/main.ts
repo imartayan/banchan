@@ -1,7 +1,28 @@
 import './style.css';
 import 'josa-inspector/style.css';
-import type { Breakdown, DictSummary, EngineMeta, EntryDetail, MatchedPattern, Piece } from 'josa-engine';
-import { createSentenceInspector, hasTts, renderEntryDetail, speakKorean } from 'josa-inspector';
+import type {
+  Breakdown,
+  DictSummary,
+  EngineMeta,
+  EntryDetail,
+  MatchedPattern,
+  Piece,
+} from 'josa-engine';
+import {
+  createSentenceInspector,
+  hasTts,
+  renderEntryDetail,
+  setCustomSpeaker,
+  speakKorean,
+} from 'josa-inspector';
+import {
+  AnkiClient,
+  type AnkiCardType,
+  type AnkiSettings,
+  loadAnkiSettings,
+  pickSentenceForTerm,
+  saveAnkiSettings,
+} from './anki.ts';
 import {
   type SavedVideo,
   deleteWebVideo,
@@ -141,10 +162,18 @@ const watchPrevBtn = $<HTMLButtonElement>('watch-prev-btn');
 const watchReplayBtn = $<HTMLButtonElement>('watch-replay-btn');
 const watchNextBtn = $<HTMLButtonElement>('watch-next-btn');
 const watchJosaLink = $<HTMLAnchorElement>('watch-josa-link');
+const watchAnkiBtn = $<HTMLButtonElement>('watch-anki-btn');
 const watchCueEmpty = $('watch-cue-empty');
 const watchSentenceSlot = $('watch-sentence-slot');
 const watchWordSlot = $('watch-word-slot');
-const watchFooterSlot = $('watch-footer-slot');
+const watchTranslationBox = $<HTMLDetailsElement>('watch-translation-box');
+const watchTranslationSummary = $('watch-translation-summary');
+const watchTranslationText = $('watch-translation-text');
+const watchTranslationNote = $('watch-translation-note');
+const watchTranslationStatus = $('watch-translation-status');
+const watchTranslationDl = $<HTMLButtonElement>('watch-translation-dl');
+const watchPapagoLink = $<HTMLAnchorElement>('watch-papago-link');
+const watchTranslationUnload = $<HTMLButtonElement>('watch-translation-unload');
 const watchTranscriptMeta = $('watch-transcript-meta');
 const watchTranscript = $('watch-transcript');
 
@@ -161,6 +190,7 @@ const reviewHanja = $('review-hanja');
 const reviewGloss = $('review-gloss');
 const reviewQuote = $('review-quote');
 const reviewBackBtn = $<HTMLButtonElement>('review-back-btn');
+const reviewAnkiBtn = $<HTMLButtonElement>('review-anki-btn');
 const reviewUnknownBtn = $<HTMLButtonElement>('review-unknown-btn');
 const reviewKnownBtn = $<HTMLButtonElement>('review-known-btn');
 
@@ -196,6 +226,16 @@ const helpDialog = $<HTMLDialogElement>('help-dialog');
 const helpCloseBtn = $<HTMLButtonElement>('help-close-btn');
 const helpTtsVoiceWrap = $('help-tts-voice-wrap');
 const helpTtsVoice = $<HTMLSelectElement>('help-tts-voice');
+const helpTranslateStatus = $('help-translate-status');
+const helpTranslateBtn = $<HTMLButtonElement>('help-translate-btn');
+const helpTranslateUnloadBtn = $<HTMLButtonElement>('help-translate-unload-btn');
+const helpJosaAppWrap = $('help-josa-app-wrap');
+const helpJosaApp = $<HTMLInputElement>('help-josa-app');
+const helpAnkiStatus = $('help-anki-status');
+const helpAnkiRefresh = $<HTMLButtonElement>('help-anki-refresh');
+const helpAnkiControls = $('help-anki-controls');
+const helpAnkiDeck = $<HTMLSelectElement>('help-anki-deck');
+const helpAnkiType = $<HTMLSelectElement>('help-anki-type');
 
 type Tab = 'watch' | 'words' | 'review' | 'known' | 'videos';
 
@@ -253,7 +293,17 @@ function josaBaseUrl(): string {
   return new URL(configured, window.location.href).href;
 }
 
+const JOSA_APP_KEY = 'banchan-josa-app-v1';
+let useJosaApp = false;
+
+function josaWebLink(sentence: string): string {
+  return `https://imartayan.github.io/josa/?q=${encodeURIComponent(sentence)}`;
+}
+
 function josaLink(sentence: string): string {
+  if (useJosaApp) {
+    return `josa://open?q=${encodeURIComponent(sentence)}`;
+  }
   const base =
     window.location.hostname === 'imartayan.github.io'
       ? '/josa/'
@@ -366,6 +416,10 @@ worker.onmessage = (ev: MessageEvent) => {
     const _meta = msg.meta as EngineMeta;
     void _meta;
     engineReady = true;
+    if (msg.translatorCached && !translatorCached) {
+      translatorCached = true;
+      updateTranslatorUi();
+    }
     progressBar.classList.add('hidden');
     statusEl.classList.add('hidden');
     if (pendingSource) {
@@ -519,7 +573,6 @@ const watchInspector = createSentenceInspector(watchLayout, {
   slots: {
     sentence: watchSentenceSlot,
     inspector: watchWordSlot,
-    footer: watchFooterSlot,
   },
   loadDetail: async (entryId) => {
     void openEntryDetail(entryId, false);
@@ -530,7 +583,7 @@ const watchInspector = createSentenceInspector(watchLayout, {
   autoSelectFirst: false,
   showLegend: true,
   showSplitBar: false,
-  showPapago: true,
+  showPapago: false,
   showHint: false,
   onWordSelect: () => yt.pause(),
   onExampleClick: (ex) => void openSentenceModal(ex, 'Example sentence'),
@@ -584,12 +637,347 @@ async function openSentenceModal(
 
 const TTS_VOICE_KEY = 'banchan-tts-voice-v1';
 let selectedTtsVoice = '';
+let ankiClient: AnkiClient | null = null;
+let ankiConnected = false;
+let ankiSettings: AnkiSettings = loadAnkiSettings();
+
+// Lazy offline KO -> EN translator (Bergamot WASM in a separate worker)
+let translatorWorker: Worker | null = null;
+let translatorReady = false;
+let translatorLoading = false;
+let translatorCached = false;
+let translatorStatusText = '';
+let translatorInitPromise: Promise<boolean> | null = null;
+const translationCache = new Map<string, string>();
+const translatePromises = new Map<number, (text: string) => void>();
+
+function updateTranslatorUi(): void {
+  if (translatorReady) {
+    helpTranslateStatus.textContent = 'Ready (offline)';
+    helpTranslateBtn.classList.add('hidden');
+    helpTranslateUnloadBtn.classList.remove('hidden');
+  } else if (translatorLoading) {
+    helpTranslateStatus.textContent = translatorStatusText || 'Loading translator…';
+    helpTranslateBtn.disabled = true;
+    helpTranslateBtn.classList.remove('hidden');
+    helpTranslateUnloadBtn.classList.add('hidden');
+  } else if (translatorCached) {
+    helpTranslateStatus.textContent = 'Cached locally (loads on demand)';
+    helpTranslateBtn.disabled = false;
+    helpTranslateBtn.textContent = 'Load';
+    helpTranslateBtn.classList.remove('hidden');
+    helpTranslateUnloadBtn.classList.add('hidden');
+  } else {
+    helpTranslateStatus.textContent = translatorStatusText || 'Not downloaded (~48 MB)';
+    helpTranslateBtn.disabled = false;
+    helpTranslateBtn.textContent = 'Download';
+    helpTranslateBtn.classList.remove('hidden');
+    helpTranslateUnloadBtn.classList.add('hidden');
+  }
+  renderWatchTranslation();
+}
+
+function renderWatchTranslation(): void {
+  const sent = episodeIndex?.sentences[activeCueIdx];
+  if (!sent) {
+    watchTranslationBox.classList.add('hidden');
+    return;
+  }
+  watchTranslationBox.classList.remove('hidden');
+  watchPapagoLink.href = `https://papago.naver.com/?sk=ko&tk=en&st=${encodeURIComponent(sent.text)}`;
+  watchTranslationUnload.classList.toggle('hidden', !translatorWorker);
+
+  const enSub = findTranslationAtRange(englishSentences, sent.startSec, sent.endSec);
+  if (enSub) {
+    watchTranslationSummary.textContent = 'Translation (EN subtitle)';
+    watchTranslationText.textContent = enSub;
+    watchTranslationText.classList.remove('hidden');
+    watchTranslationNote.classList.add('hidden');
+    watchTranslationStatus.classList.add('hidden');
+    watchTranslationDl.classList.add('hidden');
+    return;
+  }
+
+  watchTranslationSummary.textContent = 'Sentence translation';
+  const cached = translationCache.get(sent.text.trim());
+  if (cached !== undefined) {
+    watchTranslationText.textContent = cached;
+    watchTranslationText.classList.remove('hidden');
+    watchTranslationNote.classList.remove('hidden');
+    watchTranslationStatus.classList.add('hidden');
+    watchTranslationDl.classList.add('hidden');
+    return;
+  }
+
+  watchTranslationText.classList.add('hidden');
+  watchTranslationNote.classList.add('hidden');
+  if (translatorLoading) {
+    watchTranslationStatus.textContent = translatorStatusText || 'Loading offline translator…';
+    watchTranslationStatus.classList.remove('hidden');
+    watchTranslationDl.classList.add('hidden');
+  } else if (translatorReady) {
+    watchTranslationStatus.textContent = 'Translating…';
+    watchTranslationStatus.classList.remove('hidden');
+    watchTranslationDl.classList.add('hidden');
+  } else if (translatorCached) {
+    watchTranslationStatus.textContent = 'Loading offline translator…';
+    watchTranslationStatus.classList.remove('hidden');
+    watchTranslationDl.classList.add('hidden');
+  } else {
+    watchTranslationStatus.textContent = translatorStatusText;
+    watchTranslationStatus.classList.toggle('hidden', !translatorStatusText);
+    watchTranslationDl.classList.remove('hidden');
+  }
+}
+
+function ensureTranslator(): Promise<boolean> {
+  if (translatorReady) return Promise.resolve(true);
+  if (translatorInitPromise) return translatorInitPromise;
+
+  translatorLoading = true;
+  translatorStatusText = translatorCached
+    ? 'Loading offline translator…'
+    : 'Downloading translation model…';
+  updateTranslatorUi();
+
+  translatorInitPromise = new Promise<boolean>((resolve) => {
+    const tw = new Worker(new URL('./translator-worker.ts', import.meta.url), { type: 'module' });
+    translatorWorker = tw;
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      translatorInitPromise = null;
+      resolve(ok);
+    };
+
+    tw.onmessage = (ev: MessageEvent) => {
+      if (tw !== translatorWorker) return;
+      const msg = ev.data;
+      if (msg.type === 'progress') {
+        translatorStatusText =
+          msg.total > 0
+            ? `${msg.stage} (${formatMB(msg.loaded)} / ${formatMB(msg.total)})`
+            : msg.stage;
+        updateTranslatorUi();
+      } else if (msg.type === 'ready') {
+        translatorReady = true;
+        translatorCached = true;
+        translatorLoading = false;
+        translatorStatusText = '';
+        updateTranslatorUi();
+        finish(true);
+        if (watchTranslationBox.open) void translateCurrentWatchLine();
+      } else if (msg.type === 'translated') {
+        const tr = String(msg.translation ?? '').trim();
+        if (tr) translationCache.set(String(msg.text ?? ''), tr);
+        const cb = translatePromises.get(msg.id);
+        if (cb) {
+          translatePromises.delete(msg.id);
+          cb(tr);
+        }
+        renderWatchTranslation();
+      } else if (msg.type === 'error') {
+        const cb = translatePromises.get(msg.id);
+        if (cb) {
+          translatePromises.delete(msg.id);
+          cb('');
+          return;
+        }
+        translatorLoading = false;
+        if (!translatorReady) {
+          tw.terminate();
+          translatorWorker = null;
+        }
+        translatorStatusText = `Translation failed: ${msg.message}`;
+        updateTranslatorUi();
+        finish(false);
+      }
+    };
+
+    const isLocalOrigin =
+      window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+    tw.postMessage({ type: 'init', baseUrl: josaBaseUrl(), cache: !isLocalOrigin });
+  });
+
+  return translatorInitPromise;
+}
+
+function unloadTranslator(): void {
+  translatorWorker?.terminate();
+  translatorWorker = null;
+  translatorReady = false;
+  translatorLoading = false;
+  translatorStatusText = '';
+  translatorInitPromise = null;
+  for (const cb of translatePromises.values()) cb('');
+  translatePromises.clear();
+  updateTranslatorUi();
+}
+
+async function requestTranslate(sentence: string): Promise<string> {
+  const clean = sentence.trim();
+  if (!clean) return '';
+  const hit = translationCache.get(clean);
+  if (hit !== undefined) return hit;
+  const ok = await ensureTranslator();
+  if (!ok || !translatorWorker) return '';
+  return new Promise<string>((resolve) => {
+    const id = ++reqSeq;
+    translatePromises.set(id, resolve);
+    translatorWorker!.postMessage({ type: 'translate', id, text: clean });
+  });
+}
+
+async function translateCurrentWatchLine(): Promise<void> {
+  const sent = episodeIndex?.sentences[activeCueIdx];
+  if (!sent) return;
+  if (findTranslationAtRange(englishSentences, sent.startSec, sent.endSec)) return;
+  if (translationCache.has(sent.text.trim())) {
+    renderWatchTranslation();
+    return;
+  }
+  await requestTranslate(sent.text);
+}
+
+function updateAnkiUiVisibility(): void {
+  const hasWatchCue = Boolean(episodeIndex && episodeIndex.sentences.length > 0);
+  watchAnkiBtn.classList.toggle('hidden', !ankiConnected || !hasWatchCue);
+  reviewAnkiBtn.classList.toggle('hidden', !ankiConnected);
+}
+
+async function refreshAnkiConnection(): Promise<void> {
+  if (!ankiClient) return;
+  helpAnkiStatus.textContent = 'Checking AnkiConnect…';
+  try {
+    const ver = await ankiClient.version();
+    const decks = await ankiClient.deckNames();
+    ankiConnected = true;
+    helpAnkiStatus.textContent = `Connected (AnkiConnect v${ver})`;
+    const deckList = decks.includes(ankiSettings.deck)
+      ? decks
+      : [ankiSettings.deck, ...decks];
+    helpAnkiDeck.replaceChildren(
+      ...deckList.map((name) => {
+        const opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = name;
+        return opt;
+      }),
+    );
+    helpAnkiDeck.value = ankiSettings.deck;
+    helpAnkiType.value = ankiSettings.cardType;
+    helpAnkiControls.classList.remove('hidden');
+  } catch {
+    ankiConnected = false;
+    helpAnkiStatus.textContent = 'Not connected. Start Anki with AnkiConnect and click Reconnect.';
+    helpAnkiControls.classList.add('hidden');
+  }
+  updateAnkiUiVisibility();
+}
+
+function buildSentenceContext(detail?: EntryDetail | null): {
+  sentence: string;
+  translation: string;
+  sourceLabel: string;
+  sourceUrl: string;
+} {
+  let sent: SubtitleSentence | undefined;
+  if (activeTab === 'watch' && episodeIndex?.sentences[activeCueIdx]) {
+    sent = episodeIndex.sentences[activeCueIdx];
+  } else if (detail) {
+    const stat = wordByTerm.get(detail.term);
+    if (stat && episodeIndex?.sentences[stat.sentence]) {
+      sent = episodeIndex.sentences[stat.sentence];
+    }
+  }
+  if (sent) {
+    const timeStr = formatTime(sent.time);
+    const sourceLabel = episodeTitle ? `${episodeTitle} · ${timeStr}` : timeStr;
+    const sourceUrl =
+      activeVideoId && sent.startSec !== undefined
+        ? `https://youtu.be/${activeVideoId}?t=${Math.floor(sent.startSec)}`
+        : '';
+    const translation = findTranslationAtRange(englishSentences, sent.startSec, sent.endSec);
+    return { sentence: sent.text, translation, sourceLabel, sourceUrl };
+  }
+  const ex = detail?.senses.find((s) => s.examples.length > 0)?.examples[0]?.split(' / ')[0] ?? '';
+  return { sentence: ex, translation: '', sourceLabel: episodeTitle, sourceUrl: '' };
+}
+
+async function sendCardToAnki(
+  btn: HTMLButtonElement,
+  cardType: AnkiCardType,
+  detail: EntryDetail | null,
+  meaningFallback = '',
+): Promise<void> {
+  if (!ankiClient || !ankiConnected) return;
+  const ctx = buildSentenceContext(detail);
+  if (cardType === 'sentence' && !ctx.sentence) return;
+  if (cardType === 'word' && !detail) return;
+  const orig = btn.textContent || '+ Anki';
+  btn.disabled = true;
+  btn.textContent = 'Adding…';
+  try {
+    let sentence = ctx.sentence;
+    let breakdown = sentence ? ((await requestAnalyzeOne(sentence))[0] ?? null) : null;
+    if (cardType === 'word' && detail && sentence) {
+      const single = pickSentenceForTerm(sentence, detail.term, breakdown);
+      if (single && single !== sentence) {
+        sentence = single;
+        breakdown = (await requestAnalyzeOne(sentence))[0] ?? null;
+      }
+    }
+    let translation = ctx.translation;
+    if (!translation && sentence && (translatorReady || translatorCached)) {
+      translation = await requestTranslate(sentence);
+    }
+    const res = await ankiClient.addCard(cardType, ankiSettings.deck, {
+      detail,
+      meaning: meaningFallback,
+      sentence,
+      breakdown,
+      translation,
+      sourceLabel: ctx.sourceLabel,
+      sourceUrl: ctx.sourceUrl,
+      josaUrl: josaWebLink(sentence || detail?.term || ''),
+      videoId: activeVideoId || undefined,
+    });
+    btn.textContent = res === 'duplicate' ? 'In Anki ✓' : 'Added ✓';
+    btn.classList.add('is-known');
+  } catch (err) {
+    btn.disabled = false;
+    btn.textContent = orig;
+    showError(err instanceof Error ? `AnkiConnect: ${err.message}` : 'Failed to add Anki card.');
+  }
+}
+
+function makeAnkiDetailButton(detail: EntryDetail): HTMLButtonElement {
+  const btn = el('button', 'inspector-know-btn', '+ Anki');
+  btn.type = 'button';
+  btn.title = `Add ${ankiSettings.cardType} card to Anki (${ankiSettings.deck})`;
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    void sendCardToAnki(btn, ankiSettings.cardType, detail);
+  };
+  return btn;
+}
 
 function enableNativeTts(voices: { id: string; label: string }[]): void {
-  const synth = window.speechSynthesis;
-  if (!synth) return;
   const saved = localStorage.getItem(TTS_VOICE_KEY) || '';
   selectedTtsVoice = voices.some((v) => v.id === saved) ? saved : (voices[0]?.id ?? '');
+  setCustomSpeaker((text, slow) => {
+    void fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text,
+        slow,
+        voice: selectedTtsVoice || undefined,
+      }),
+    }).catch(() => {});
+    return true;
+  });
   if (voices.length > 0) {
     helpTtsVoice.replaceChildren(
       ...voices.map((v) => {
@@ -611,31 +999,10 @@ function enableNativeTts(voices: { id: string; label: string }[]): void {
       speakKorean('안녕하세요', false);
     };
   }
-  Object.defineProperty(synth, 'speak', {
-    configurable: true,
-    value: (utter: SpeechSynthesisUtterance) => {
-      const text = utter?.text?.trim();
-      if (!text) return;
-      void fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text,
-          slow: (utter.rate || 1) < 0.85,
-          voice: selectedTtsVoice || undefined,
-        }),
-      }).catch(() => {});
-    },
-  });
-  Object.defineProperty(synth, 'cancel', {
-    configurable: true,
-    value: () => {
-      void fetch('/api/tts', { method: 'DELETE' }).catch(() => {});
-    },
-  });
 }
 
 async function detectCapabilities(): Promise<void> {
+  let hasAnkiProxy = false;
   try {
     const resp = await fetch('/api/capabilities');
     if (resp.ok) {
@@ -643,11 +1010,24 @@ async function detectCapabilities(): Promise<void> {
         youtubeFetch?: boolean;
         knownFile?: boolean;
         videos?: boolean;
+        ankiProxy?: boolean;
         nativeTts?: boolean;
         ttsVoices?: { id: string; label: string }[];
+        translatorCached?: boolean;
+        josaApp?: boolean;
       };
       canFetchYoutube = Boolean(data.youtubeFetch);
       hasDesktopVideos = Boolean(data.videos);
+      hasAnkiProxy = Boolean(data.ankiProxy);
+      if (data.translatorCached) {
+        translatorCached = true;
+      }
+      if (data.josaApp) {
+        const savedPref = localStorage.getItem(JOSA_APP_KEY);
+        useJosaApp = savedPref === null ? true : savedPref === '1';
+        helpJosaApp.checked = useJosaApp;
+        helpJosaAppWrap.classList.remove('hidden');
+      }
       if (data.nativeTts) enableNativeTts(data.ttsVoices ?? []);
       if (data.knownFile) {
         knownItems = await enableKnownFileSync();
@@ -658,6 +1038,9 @@ async function detectCapabilities(): Promise<void> {
   } catch {
     canFetchYoutube = false;
   }
+  updateTranslatorUi();
+  ankiClient = new AnkiClient(hasAnkiProxy ? '/api/anki' : 'http://127.0.0.1:8765');
+  void refreshAnkiConnection();
   ytHint.textContent = canFetchYoutube
     ? 'Local yt-dlp detected: pasting a YouTube URL fetches Korean captions automatically.'
     : 'Fetches Korean captions via public Invidious (best-effort), or paste YouTube\'s "Show transcript" text.';
@@ -1209,6 +1592,9 @@ async function renderWatchCue(): Promise<void> {
     watchCueEmpty.classList.toggle('hidden', !activeVideoId);
     watchInspector.clear();
     watchJosaLink.classList.add('hidden');
+    watchTranslationBox.open = false;
+    watchTranslationBox.classList.add('hidden');
+    watchAnkiBtn.classList.add('hidden');
     watchPrevBtn.disabled = true;
     watchNextBtn.disabled = true;
     watchReplayBtn.disabled = true;
@@ -1223,14 +1609,18 @@ async function renderWatchCue(): Promise<void> {
   watchReplayBtn.disabled = !yt.isLoaded() || sent.startSec === undefined;
   watchJosaLink.href = josaLink(sent.text);
   watchJosaLink.classList.remove('hidden');
+  watchAnkiBtn.disabled = false;
+  watchAnkiBtn.textContent = '+ Anki';
+  watchAnkiBtn.classList.remove('is-known');
+  watchAnkiBtn.classList.toggle('hidden', !ankiConnected);
 
-  const translation = findTranslationAtRange(englishSentences, sent.startSec, sent.endSec);
+  watchTranslationBox.open = false;
+  renderWatchTranslation();
+
   const breakdowns = await requestAnalyzeOne(sent.text);
   if (seq !== watchRenderSeq) return;
   watchInspector.setSentence(sent.text, breakdowns, {
     highlightTerms: unknownHighlightTerms(),
-    translation: translation || undefined,
-    translationLabel: 'Translation (EN subtitle)',
   });
 }
 
@@ -1276,6 +1666,10 @@ function renderReview(): void {
 
   const w = reviewQueue[reviewPos];
   reviewProgress.textContent = `${reviewPos + 1} / ${reviewQueue.length}`;
+  reviewAnkiBtn.disabled = false;
+  reviewAnkiBtn.textContent = '+ Anki';
+  reviewAnkiBtn.classList.remove('is-known');
+  reviewAnkiBtn.classList.toggle('hidden', !ankiConnected);
   reviewCount.textContent = `seen ${w.count}x`;
 
   reviewBadges.replaceChildren();
@@ -1567,7 +1961,13 @@ function renderDetailDialog(detail: EntryDetail | null): void {
       void openSentenceModal(ex, `Example for ${detail.term}`, 'keep');
     },
     onTtsError: showError,
-    headerAction: makeKnownToggleButton(detail.term),
+    headerAction: ankiConnected
+      ? (() => {
+          const wrap = el('span', 'detail-header-actions');
+          wrap.append(makeAnkiDetailButton(detail), makeKnownToggleButton(detail.term));
+          return wrap;
+        })()
+      : makeKnownToggleButton(detail.term),
   });
   if (!detailDialog.open) detailDialog.showModal();
 }
@@ -1747,6 +2147,31 @@ markSheetKnownBtn.onclick = () => {
 watchPrevBtn.onclick = () => stepWatchCue(-1);
 watchNextBtn.onclick = () => stepWatchCue(1);
 watchReplayBtn.onclick = () => replayWatchCue();
+watchTranslationDl.onclick = () => void ensureTranslator();
+watchTranslationUnload.onclick = unloadTranslator;
+watchTranslationBox.addEventListener('toggle', () => {
+  if (!watchTranslationBox.open) return;
+  const sent = episodeIndex?.sentences[activeCueIdx];
+  if (!sent) return;
+  if (findTranslationAtRange(englishSentences, sent.startSec, sent.endSec)) {
+    renderWatchTranslation();
+    return;
+  }
+  if (translationCache.has(sent.text.trim())) {
+    renderWatchTranslation();
+  } else if (translatorReady || translatorCached) {
+    void translateCurrentWatchLine();
+  } else {
+    renderWatchTranslation();
+  }
+});
+watchAnkiBtn.onclick = () => void sendCardToAnki(watchAnkiBtn, 'sentence', null);
+reviewAnkiBtn.onclick = async () => {
+  const w = reviewQueue[reviewPos];
+  if (!w) return;
+  const detail = w.entryId >= 0 ? await requestDetail(w.entryId) : null;
+  void sendCardToAnki(reviewAnkiBtn, ankiSettings.cardType, detail, w.gloss);
+};
 
 reviewKnownBtn.onclick = reviewMarkKnown;
 reviewUnknownBtn.onclick = reviewMarkUnknown;
@@ -1813,7 +2238,10 @@ document.addEventListener('keydown', (e) => {
     } else if (e.key === 'r' || e.key === 'R') {
       replayWatchCue();
     } else if (e.key === 't' || e.key === 'T') {
-      if (watchInspector.toggleTranslation()) e.preventDefault();
+      if (!watchTranslationBox.classList.contains('hidden')) {
+        e.preventDefault();
+        watchTranslationBox.open = !watchTranslationBox.open;
+      }
     } else if (e.key === 'k' || e.key === 'K') {
       const term = activeInspectorTerm(watchWordSlot);
       if (term) {
@@ -1928,6 +2356,27 @@ sentenceDialog.addEventListener('click', (e) => {
 
 helpBtn.onclick = () => helpDialog.showModal();
 helpCloseBtn.onclick = () => helpDialog.close();
+helpTranslateBtn.onclick = () => void ensureTranslator();
+helpTranslateUnloadBtn.onclick = unloadTranslator;
+helpJosaApp.onchange = () => {
+  useJosaApp = helpJosaApp.checked;
+  try {
+    localStorage.setItem(JOSA_APP_KEY, useJosaApp ? '1' : '0');
+  } catch {
+    // ignore storage errors
+  }
+  const sent = episodeIndex?.sentences[activeCueIdx];
+  if (sent) watchJosaLink.href = josaLink(sent.text);
+};
+helpAnkiRefresh.onclick = () => void refreshAnkiConnection();
+helpAnkiDeck.onchange = () => {
+  ankiSettings = { ...ankiSettings, deck: helpAnkiDeck.value };
+  saveAnkiSettings(ankiSettings);
+};
+helpAnkiType.onchange = () => {
+  ankiSettings = { ...ankiSettings, cardType: helpAnkiType.value === 'sentence' ? 'sentence' : 'word' };
+  saveAnkiSettings(ankiSettings);
+};
 helpDialog.addEventListener('click', (e) => {
   if (e.target === helpDialog) helpDialog.close();
 });

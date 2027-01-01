@@ -1,4 +1,4 @@
-import { initEngine, type Engine } from 'josa-engine';
+import { initEngine, isTranslatorCached, type Engine } from 'josa-engine';
 import { CONTENT_TAGS, buildEpisodeIndex } from './sheet.ts';
 import type { SubtitleSentence } from './subtitles.ts';
 
@@ -15,7 +15,8 @@ self.onmessage = async (ev: MessageEvent) => {
         cache: msg.cache !== false,
         onProgress: (p) => post({ type: 'progress', ...p }),
       });
-      post({ type: 'ready', meta: engine.meta });
+      const translatorCached = msg.cache !== false ? await isTranslatorCached().catch(() => false) : false;
+      post({ type: 'ready', meta: engine.meta, translatorCached });
     } else if (msg.type === 'analyze') {
       if (!engine) throw new Error('Engine not initialized');
       const sentences = msg.sentences as SubtitleSentence[];

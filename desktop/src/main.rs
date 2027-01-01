@@ -21,7 +21,17 @@ use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 // Fixed so the origin (and its localStorage) stays the same across launches.
 const PORT: u16 = 41837;
 const JOSA_ORIGIN: &str = "https://imartayan.github.io/josa/";
+const JOSA_IDENTIFIER: &str = "io.github.imartayan.josa";
+const TRANSLATOR_CACHE: &str = "josa-bergamot-koen-v3.0";
+const TRANSLATOR_FILES: &[&str] = &[
+    "bergamot/bergamot-translator.js",
+    "bergamot/bergamot-translator.wasm.gz",
+    "bergamot/koen/model.koen.intgemm.alphas.bin.gz",
+    "bergamot/koen/lex.50.50.koen.s2t.bin.gz",
+    "bergamot/koen/vocab.koen.spm.gz",
+];
 const YT_THUMB_ORIGIN: &str = "https://i.ytimg.com/vi/";
+const ANKI_CONNECT_URL: &str = "http://127.0.0.1:8765/";
 const YTDLP_RELEASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
 #[cfg(target_os = "macos")]
 const YTDLP_ASSET: &str = "yt-dlp_macos";
@@ -91,6 +101,13 @@ fn main() {
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("Banchan")
                 .inner_size(1280.0, 860.0)
+                .on_navigation(|url| {
+                    if url.scheme() == "josa" {
+                        open_in_browser(url.as_str());
+                        return false;
+                    }
+                    true
+                })
                 .on_new_window(|url, _| {
                     open_in_browser(url.as_str());
                     NewWindowResponse::Deny
@@ -127,13 +144,17 @@ fn handle(mut request: Request, ctx: &Ctx) {
                 "youtubeFetch": true,
                 "knownFile": true,
                 "videos": true,
+                "ankiProxy": true,
                 "nativeTts": native_tts_available(),
                 "ttsVoices": native_tts_voices_json(),
+                "translatorCached": is_translator_cached(&ctx.data_dir),
+                "josaApp": has_josa_app(&ctx.data_dir),
             })
             .to_string(),
         )),
         "/api/youtube" => youtube_subs(query_param(query, "v"), &ctx.data_dir),
         "/api/thumb" => youtube_thumb(query_param(query, "v"), &ctx.data_dir),
+        "/api/anki" if *request.method() == Method::Post => proxy_anki(&mut request),
         "/api/tts" if *request.method() == Method::Post => speak_native(&mut request, ctx),
         "/api/tts" if *request.method() == Method::Delete => {
             stop_native_tts(ctx);
@@ -199,24 +220,66 @@ fn save_known(request: &mut Request, data_dir: &Path) -> Result<Reply, String> {
     Ok(json(200, "{}".into()))
 }
 
-/// Serves Josa's model, DB and WASM from disk, downloading each file once.
+fn josa_app_dir(data_dir: &Path) -> Option<PathBuf> {
+    Some(data_dir.parent()?.join(JOSA_IDENTIFIER))
+}
+
+fn find_josa_file(data_dir: &Path, version: &str, rel: &str) -> Option<PathBuf> {
+    let own = data_dir.join("josa").join(version).join(rel);
+    if own.is_file() {
+        return Some(own);
+    }
+    if let Some(shared) = josa_app_dir(data_dir).map(|d| d.join("cache").join(version).join(rel))
+        && shared.is_file()
+    {
+        return Some(shared);
+    }
+    None
+}
+
+fn is_translator_cached(data_dir: &Path) -> bool {
+    TRANSLATOR_FILES
+        .iter()
+        .all(|rel| find_josa_file(data_dir, TRANSLATOR_CACHE, rel).is_some())
+}
+
+fn has_josa_app(data_dir: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        if Path::new("/Applications/Josa.app").exists() {
+            return true;
+        }
+        if let Some(home) = std::env::var_os("HOME")
+            && PathBuf::from(home).join("Applications/Josa.app").exists()
+        {
+            return true;
+        }
+    }
+    josa_app_dir(data_dir).is_some_and(|d| d.exists())
+}
+
+/// Serves Josa's model, DB, WASM and optional Bergamot files from disk, sharing Josa Desktop's cache when present.
 /// Files are keyed by the engine's `?v=` cache key, or by the app version when absent.
 fn josa_file(rel: &str, version: Option<&str>, data_dir: &Path) -> Result<Reply, String> {
     let version = version.unwrap_or(env!("CARGO_PKG_VERSION"));
     if !is_safe_path(rel) || !is_safe_path(version) {
         return Ok(Reply::Data(404, "text/plain".into(), b"Not found".to_vec()));
     }
-    let mime = if rel.ends_with(".wasm") {
+    let mime = if rel.ends_with(".js") {
+        "application/javascript; charset=utf-8"
+    } else if rel.ends_with(".wasm") {
         "application/wasm"
     } else {
         "application/octet-stream"
     };
-    let josa_dir = data_dir.join("josa");
-    let dest = josa_dir.join(version).join(rel);
-    if let Ok(file) = File::open(&dest) {
+    if let Some(hit) = find_josa_file(data_dir, version, rel)
+        && let Ok(file) = File::open(&hit)
+    {
         let len = file.metadata().ok().map(|m| m.len() as usize);
         return Ok(Reply::Stream(Box::new(file), len, mime));
     }
+    let josa_dir = data_dir.join("josa");
+    let dest = josa_dir.join(version).join(rel);
     prune_stale_versions(&josa_dir, version);
     let resp = ureq::get(format!("{JOSA_ORIGIN}{rel}"))
         .call()
@@ -514,6 +577,31 @@ fn youtube_thumb(video_id: Option<&str>, data_dir: &Path) -> Result<Reply, Strin
     };
     let bytes = fetch_and_cache_thumb(video_id, data_dir)?;
     Ok(Reply::Data(200, "image/jpeg".into(), bytes))
+}
+
+fn proxy_anki(request: &mut Request) -> Result<Reply, String> {
+    let mut body = Vec::new();
+    request
+        .as_reader()
+        .read_to_end(&mut body)
+        .map_err(|e| e.to_string())?;
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(3)))
+        .build();
+    let agent: ureq::Agent = config.into();
+    let resp_bytes = agent
+        .post(ANKI_CONNECT_URL)
+        .header("Content-Type", "application/json")
+        .send(body.as_slice())
+        .map_err(|_| "AnkiConnect not reachable on 127.0.0.1:8765".to_owned())?
+        .into_body()
+        .read_to_vec()
+        .map_err(|e| e.to_string())?;
+    Ok(Reply::Data(
+        200,
+        "application/json; charset=utf-8".into(),
+        resp_bytes,
+    ))
 }
 
 fn fetch_and_cache_thumb(video_id: &str, data_dir: &Path) -> Result<Vec<u8>, String> {
