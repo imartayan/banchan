@@ -187,6 +187,8 @@ const sentenceInspectorSlot = $('sentence-inspector-slot');
 const helpBtn = $<HTMLButtonElement>('help-btn');
 const helpDialog = $<HTMLDialogElement>('help-dialog');
 const helpCloseBtn = $<HTMLButtonElement>('help-close-btn');
+const helpTtsVoiceWrap = $('help-tts-voice-wrap');
+const helpTtsVoice = $<HTMLSelectElement>('help-tts-voice');
 
 type Tab = 'watch' | 'words' | 'review' | 'known' | 'videos';
 
@@ -439,7 +441,9 @@ worker.onmessage = (ev: MessageEvent) => {
   }
 };
 
-worker.postMessage({ type: 'init', josaBaseUrl: josaBaseUrl() });
+const isLocalOrigin =
+  window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+worker.postMessage({ type: 'init', josaBaseUrl: josaBaseUrl(), cache: !isLocalOrigin });
 
 // Reusable Josa inspector instances (Watch tab + Words inline modal)
 function unknownHighlightTerms(): Set<string> {
@@ -580,6 +584,59 @@ async function openSentenceModal(
   modalInspector.setSentence(sentence, breakdowns, { highlightTerms: unknownHighlightTerms() });
 }
 
+const TTS_VOICE_KEY = 'banchan-tts-voice-v1';
+let selectedTtsVoice = '';
+
+function enableNativeTts(voices: { id: string; label: string }[]): void {
+  const synth = window.speechSynthesis;
+  if (!synth) return;
+  const saved = localStorage.getItem(TTS_VOICE_KEY) || '';
+  selectedTtsVoice = voices.some((v) => v.id === saved) ? saved : (voices[0]?.id ?? '');
+  if (voices.length > 0) {
+    helpTtsVoice.replaceChildren(
+      ...voices.map((v) => {
+        const opt = document.createElement('option');
+        opt.value = v.id;
+        opt.textContent = v.label;
+        return opt;
+      }),
+    );
+    helpTtsVoice.value = selectedTtsVoice;
+    helpTtsVoiceWrap.classList.remove('hidden');
+    helpTtsVoice.onchange = () => {
+      selectedTtsVoice = helpTtsVoice.value;
+      try {
+        localStorage.setItem(TTS_VOICE_KEY, selectedTtsVoice);
+      } catch {
+        // ignore storage errors
+      }
+      speakKorean('안녕하세요', false);
+    };
+  }
+  Object.defineProperty(synth, 'speak', {
+    configurable: true,
+    value: (utter: SpeechSynthesisUtterance) => {
+      const text = utter?.text?.trim();
+      if (!text) return;
+      void fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text,
+          slow: (utter.rate || 1) < 0.85,
+          voice: selectedTtsVoice || undefined,
+        }),
+      }).catch(() => {});
+    },
+  });
+  Object.defineProperty(synth, 'cancel', {
+    configurable: true,
+    value: () => {
+      void fetch('/api/tts', { method: 'DELETE' }).catch(() => {});
+    },
+  });
+}
+
 async function detectCapabilities(): Promise<void> {
   try {
     const resp = await fetch('/api/capabilities');
@@ -588,9 +645,12 @@ async function detectCapabilities(): Promise<void> {
         youtubeFetch?: boolean;
         knownFile?: boolean;
         videos?: boolean;
+        nativeTts?: boolean;
+        ttsVoices?: { id: string; label: string }[];
       };
       canFetchYoutube = Boolean(data.youtubeFetch);
       tabVideos.classList.toggle('hidden', !data.videos);
+      if (data.nativeTts) enableNativeTts(data.ttsVoices ?? []);
       if (data.knownFile) {
         knownItems = await enableKnownFileSync();
         knownStorageNote.textContent = "Saved in the app's data folder (banchan-known.json), sorted by most recent first.";
@@ -1388,17 +1448,25 @@ function renderVideoList(): void {
 
   const frag = document.createDocumentFragment();
   for (const video of filtered) {
-    const titleBtn = el('button', 'video-title', video.title);
-    titleBtn.type = 'button';
-    titleBtn.title = `Load ${video.title}`;
-    titleBtn.onclick = () => {
+    const openBtn = el('button', 'video-open');
+    openBtn.type = 'button';
+    openBtn.title = `Load ${video.title}`;
+    openBtn.onclick = () => {
       ytUrlInput.value = `https://www.youtube.com/watch?v=${video.videoId}`;
       setTab('watch');
       void handleYouTubeSubmit(video.videoId);
     };
+    const thumb = el('img', 'video-thumb');
+    thumb.src = `/api/thumb?v=${video.videoId}`;
+    thumb.alt = '';
+    thumb.width = 64;
+    thumb.height = 36;
+    thumb.loading = 'lazy';
+    thumb.onerror = () => thumb.classList.add('hidden');
+    openBtn.append(thumb, el('span', 'video-title', video.title));
     const row = starredRow(
       video.starred,
-      titleBtn,
+      openBtn,
       `${video.auto ? 'auto · ' : ''}${formatKnownDate(new Date(video.openedMs).toISOString())}`,
       video.auto ? 'Korean auto-captions' : 'Uploader subtitles',
       `Delete saved subtitles of ${video.title}`,

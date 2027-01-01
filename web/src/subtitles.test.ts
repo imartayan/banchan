@@ -47,6 +47,40 @@ describe('parseSubtitles', () => {
     assert.deepEqual(res, [{ time: '00:01:12', text: "안녕하세요 & '반가워요'!", startSec: 72.5, endSec: 74 }]);
   });
 
+  it('deduplicates YouTube rolling WebVTT auto-captions with inline word timestamps', () => {
+    const vtt = [
+      'WEBVTT',
+      'Kind: captions',
+      'Language: ko',
+      '',
+      '00:03:11.292 --> 00:03:16.002 align:start position:0%',
+      '여러분이 사는 곳은 지금 몇 도예요?',
+      '오늘<00:03:11.852><c> 결혼하는</c><00:03:12.892><c> 제</c><00:03:13.252><c> 친구는</c><00:03:14.292><c> 저하고</c><00:03:15.132><c> 진짜</c>',
+      '',
+      '00:03:16.002 --> 00:03:16.012 align:start position:0%',
+      '오늘 결혼하는 제 친구는 저하고 진짜',
+      ' ',
+      '',
+      '00:03:16.012 --> 00:03:20.002 align:start position:0%',
+      '오늘 결혼하는 제 친구는 저하고 진짜',
+      '친한<00:03:16.612><c> 친구예요.</c><00:03:17.652><c> 저하고</c><00:03:18.492><c> 정말</c><00:03:19.212><c> 친해요.</c>',
+      '',
+      '00:03:20.002 --> 00:03:20.012 align:start position:0%',
+      '친한 친구예요. 저하고 정말 친해요.',
+      ' ',
+    ].join('\n');
+
+    const res = parseSubtitles(vtt, 'fdeRCitdLEk.ko.vtt');
+    assert.deepEqual(res, [
+      {
+        time: '00:03:11',
+        text: '여러분이 사는 곳은 지금 몇 도예요? 오늘 결혼하는 제 친구는 저하고 진짜 친한 친구예요. 저하고 정말 친해요.',
+        startSec: 191.292,
+        endSec: 200.002,
+      },
+    ]);
+  });
+
   it('parses ASS dialogue lines and strips override tags', () => {
     const ass = [
       '[Events]',

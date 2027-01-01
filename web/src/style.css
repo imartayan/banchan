@@ -1138,24 +1138,40 @@ kbd {
   font-weight: 600;
 }
 
-.video-title {
+.video-open {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   padding: 0;
   border: 0;
   background: none;
   color: inherit;
   font: inherit;
-  font-size: 14px;
-  font-weight: 600;
   text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   cursor: pointer;
 }
 
-.video-title:hover {
+.video-thumb {
+  width: 64px;
+  height: 36px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--border);
+}
+
+.video-title {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.video-open:hover .video-title {
   color: var(--accent);
 }
 
@@ -1338,6 +1354,27 @@ kbd {
 .help-note {
   font-size: 12px;
   color: var(--muted);
+}
+
+.help-tts-voice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 8px;
+}
+
+.help-tts-voice label {
+  font-weight: 600;
+}
+
+.help-tts-voice select {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--paper);
+  color: var(--text);
 }
 
 .inspector-know-btn {

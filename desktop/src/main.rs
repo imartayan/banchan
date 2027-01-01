@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "macos")]
+mod tts_macos;
+
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -9,6 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(target_os = "macos")]
+use tauri::AppHandle;
 use tauri::webview::NewWindowResponse;
 use tauri::{AssetResolver, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
@@ -16,6 +21,7 @@ use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 // Fixed so the origin (and its localStorage) stays the same across launches.
 const PORT: u16 = 41837;
 const JOSA_ORIGIN: &str = "https://imartayan.github.io/josa/";
+const YT_THUMB_ORIGIN: &str = "https://i.ytimg.com/vi/";
 const YTDLP_RELEASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
 #[cfg(target_os = "macos")]
 const YTDLP_ASSET: &str = "yt-dlp_macos";
@@ -32,6 +38,8 @@ static DOWNLOAD_SEQ: AtomicU64 = AtomicU64::new(0);
 struct Ctx {
     assets: AssetResolver<Wry>,
     data_dir: PathBuf,
+    #[cfg(target_os = "macos")]
+    app: AppHandle<Wry>,
 }
 
 enum Reply {
@@ -66,18 +74,21 @@ fn main() {
             let ctx = Arc::new(Ctx {
                 assets: app.asset_resolver(),
                 data_dir: app.path().app_data_dir()?,
+                #[cfg(target_os = "macos")]
+                app: app.handle().clone(),
             });
             let server = Server::http(("127.0.0.1", PORT))
                 .map_err(|e| format!("cannot listen on 127.0.0.1:{PORT}: {e}"))?;
             update_yt_dlp(&ctx.data_dir);
+            let server_ctx = ctx.clone();
             thread::spawn(move || {
                 for request in server.incoming_requests() {
-                    let ctx = ctx.clone();
+                    let ctx = server_ctx.clone();
                     thread::spawn(move || handle(request, &ctx));
                 }
             });
             let url = format!("http://127.0.0.1:{PORT}/").parse()?;
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+            let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("Banchan")
                 .inner_size(1280.0, 860.0)
                 .on_new_window(|url, _| {
@@ -86,6 +97,14 @@ fn main() {
                 })
                 .on_download(|_, _| true)
                 .build()?;
+            #[cfg(target_os = "macos")]
+            win.on_window_event(move |event| {
+                if matches!(event, tauri::WindowEvent::Destroyed) {
+                    stop_native_tts(&ctx);
+                }
+            });
+            #[cfg(not(target_os = "macos"))]
+            let _ = win;
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -104,9 +123,22 @@ fn handle(mut request: Request, ctx: &Ctx) {
         _ if !host_ok => Ok(Reply::Data(403, "text/plain".into(), b"Forbidden".to_vec())),
         "/api/capabilities" => Ok(json(
             200,
-            r#"{"youtubeFetch":true,"knownFile":true,"videos":true}"#.into(),
+            serde_json::json!({
+                "youtubeFetch": true,
+                "knownFile": true,
+                "videos": true,
+                "nativeTts": native_tts_available(),
+                "ttsVoices": native_tts_voices_json(),
+            })
+            .to_string(),
         )),
         "/api/youtube" => youtube_subs(query_param(query, "v"), &ctx.data_dir),
+        "/api/thumb" => youtube_thumb(query_param(query, "v"), &ctx.data_dir),
+        "/api/tts" if *request.method() == Method::Post => speak_native(&mut request, ctx),
+        "/api/tts" if *request.method() == Method::Delete => {
+            stop_native_tts(ctx);
+            Ok(json(200, "{}".into()))
+        }
         "/api/videos" if *request.method() == Method::Post => star_video(
             query_param(query, "v"),
             query_param(query, "starred") == Some("1"),
@@ -259,6 +291,13 @@ fn youtube_subs(video_id: Option<&str>, data_dir: &Path) -> Result<Reply, String
         .write(true)
         .open(&info_path)
         .and_then(|f| f.set_modified(SystemTime::now()));
+    if !file("jpg").exists() {
+        let vid = video_id.to_owned();
+        let data = data_dir.to_path_buf();
+        thread::spawn(move || {
+            let _ = fetch_and_cache_thumb(&vid, &data);
+        });
+    }
     let info = fs::read_to_string(&info_path).map_err(|e| e.to_string())?;
     let (title, auto, has_en) = parse_info(&info, video_id);
     let read = |ext: &str| fs::read_to_string(file(ext)).ok();
@@ -468,3 +507,100 @@ fn is_safe_path(path: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
 }
+
+fn youtube_thumb(video_id: Option<&str>, data_dir: &Path) -> Result<Reply, String> {
+    let Some(video_id) = video_id.filter(|v| is_video_id(v)) else {
+        return Ok(invalid_video_id());
+    };
+    let bytes = fetch_and_cache_thumb(video_id, data_dir)?;
+    Ok(Reply::Data(200, "image/jpeg".into(), bytes))
+}
+
+fn fetch_and_cache_thumb(video_id: &str, data_dir: &Path) -> Result<Vec<u8>, String> {
+    let dir = data_dir.join("subs");
+    let dest = dir.join(format!("{video_id}.jpg"));
+    if let Ok(bytes) = fs::read(&dest) {
+        return Ok(bytes);
+    }
+    let bytes = ureq::get(format!("{YT_THUMB_ORIGIN}{video_id}/mqdefault.jpg"))
+        .call()
+        .map_err(|e| e.to_string())?
+        .into_body()
+        .read_to_vec()
+        .map_err(|e| e.to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let seq = DOWNLOAD_SEQ.fetch_add(1, Ordering::Relaxed);
+    let part = dir.join(format!("{video_id}.{seq}.jpg.part"));
+    fs::write(&part, &bytes).map_err(|e| e.to_string())?;
+    if fs::rename(&part, &dest).is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    Ok(bytes)
+}
+
+#[cfg(target_os = "macos")]
+fn native_tts_available() -> bool {
+    !tts_macos::korean_voices().is_empty()
+}
+
+#[cfg(not(target_os = "macos"))]
+const fn native_tts_available() -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn native_tts_voices_json() -> Vec<serde_json::Value> {
+    tts_macos::korean_voices()
+        .iter()
+        .map(|v| serde_json::json!({ "id": v.id, "label": v.label }))
+        .collect()
+}
+
+#[cfg(not(target_os = "macos"))]
+const fn native_tts_voices_json() -> Vec<serde_json::Value> {
+    Vec::new()
+}
+
+#[cfg(target_os = "macos")]
+fn speak_native(request: &mut Request, ctx: &Ctx) -> Result<Reply, String> {
+    let mut body = Vec::new();
+    request
+        .as_reader()
+        .read_to_end(&mut body)
+        .map_err(|e| e.to_string())?;
+    let payload: serde_json::Value =
+        serde_json::from_slice(&body).map_err(|e| format!("invalid JSON: {e}"))?;
+    let text = payload
+        .get("text")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if text.is_empty() {
+        return Ok(json(400, r#"{"error":"Empty text"}"#.into()));
+    }
+    let slow = payload
+        .get("slow")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let voice_id = payload.get("voice").and_then(serde_json::Value::as_str);
+    if !tts_macos::speak(&ctx.app, text, slow, voice_id) {
+        return Ok(json(
+            404,
+            r#"{"error":"No macOS Korean voice installed"}"#.into(),
+        ));
+    }
+    Ok(json(200, "{}".into()))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn speak_native(_request: &mut Request, _ctx: &Ctx) -> Result<Reply, String> {
+    Ok(json(404, r#"{"error":"Native TTS unavailable"}"#.into()))
+}
+
+#[cfg(target_os = "macos")]
+fn stop_native_tts(ctx: &Ctx) {
+    tts_macos::stop(&ctx.app);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn stop_native_tts(_ctx: &Ctx) {}

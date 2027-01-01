@@ -12,6 +12,7 @@ self.onmessage = async (ev: MessageEvent) => {
     if (msg.type === 'init') {
       engine = await initEngine({
         baseUrl: String(msg.josaBaseUrl),
+        cache: msg.cache !== false,
         onProgress: (p) => post({ type: 'progress', ...p }),
       });
       post({ type: 'ready', meta: engine.meta });

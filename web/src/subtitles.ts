@@ -86,13 +86,13 @@ function joinCues(cues: RawCue[]): SubtitleSentence[] {
   let previous: string[] = [];
 
   for (const cue of cues) {
-    const text = cue.lines
+    const cleaned = cue.lines.map(cleanCueLine).filter(Boolean);
+    if (cleaned.length === 0) continue;
+    const text = cleaned
       .filter((line) => !previous.includes(line))
-      .map(cleanCueLine)
-      .filter(Boolean)
       .join(' ')
       .trim();
-    previous = cue.lines;
+    previous = cleaned;
     if (!text) continue;
 
     if (start === null) {
