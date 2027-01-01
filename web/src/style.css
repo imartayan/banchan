@@ -477,8 +477,15 @@ textarea {
   white-space: nowrap;
 }
 
-.watch-cue-card {
+.watch-cue-col {
   grid-area: cue;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.watch-cue-card {
   background: var(--paper);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -525,16 +532,15 @@ textarea {
 }
 
 .web-translation-box {
-  margin-top: 10px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 9px 14px;
+  background: #eef4fc;
+  border: 1px solid #dbe7f7;
+  border-radius: 12px;
+  padding: 10px 14px;
 }
 
 .web-translation-summary {
   cursor: pointer;
-  font-size: 0.86rem;
+  font-size: 0.88rem;
   font-weight: 600;
   color: var(--accent);
   list-style: none;

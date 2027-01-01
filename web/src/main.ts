@@ -239,7 +239,7 @@ const helpAnkiType = $<HTMLSelectElement>('help-anki-type');
 
 type Tab = 'watch' | 'words' | 'review' | 'known' | 'videos';
 
-let activeTab: Tab = 'watch';
+let activeTab: Tab = 'videos';
 let savedVideos: SavedVideo[] = [];
 let videosStarredOnly = false;
 let videosClearArmTimer = 0;
@@ -1071,9 +1071,14 @@ async function detectCapabilities(): Promise<void> {
   if (initialV) {
     const vid = parseYouTubeId(initialV);
     if (vid) {
+      setTab('watch');
       ytUrlInput.value = `https://www.youtube.com/watch?v=${vid}`;
       void handleYouTubeSubmit(vid);
+      return;
     }
+  }
+  if (activeTab === 'videos') {
+    void refreshVideos();
   }
 }
 
@@ -1195,6 +1200,9 @@ function loadSource(rawText: string, filename = '', customTitle = '', enRaw = ''
   lastRawSource = { srt: rawText, enSrt: enRaw, title: cleanTitle, auto };
   if (!hasDesktopVideos && activeVideoId) {
     void saveWebVideo({ videoId: activeVideoId, ...lastRawSource });
+  }
+  if (activeTab === 'videos') {
+    setTab('watch');
   }
   if (!engineReady) {
     pendingSource = { title, sentences };
