@@ -71,14 +71,41 @@ describe('parseSubtitles', () => {
     ].join('\n');
 
     const res = parseSubtitles(vtt, 'fdeRCitdLEk.ko.vtt');
-    assert.deepEqual(res, [
-      {
-        time: '00:03:11',
-        text: '여러분이 사는 곳은 지금 몇 도예요? 오늘 결혼하는 제 친구는 저하고 진짜 친한 친구예요. 저하고 정말 친해요.',
-        startSec: 191.292,
-        endSec: 200.002,
-      },
-    ]);
+    assert.equal(res.length, 3);
+    assert.equal(res[0].text, '여러분이 사는 곳은 지금 몇 도예요?');
+    assert.equal(res[0].time, '00:03:11');
+    assert.equal(res[0].startSec, 191.292);
+    assert.equal(res[1].text, '오늘 결혼하는 제 친구는 저하고 진짜 친한 친구예요.');
+    assert.equal(res[1].time, '00:03:13');
+    assert.ok(res[1].startSec! > 193 && res[1].startSec! < 194.5);
+    assert.ok(res[1].endSec! > 197 && res[1].endSec! < 198.5);
+    assert.equal(res[2].text, '저하고 정말 친해요.');
+    assert.equal(res[2].time, '00:03:17');
+    assert.equal(res[2].endSec, 200.002);
+  });
+
+  it('splits unpunctuated auto-captions on pause gaps and soft length boundaries', () => {
+    const vtt = [
+      'WEBVTT',
+      '',
+      '00:00:01.000 --> 00:00:03.000',
+      '오늘은 날씨가 정말 좋아요',
+      '',
+      '00:00:06.000 --> 00:00:09.000',
+      '그래서 공원에 산책하러 가려고 했는데 갑자기 친구한테 연락이 와서 카페에 갔어요',
+      '',
+      '00:00:09.100 --> 00:00:12.000',
+      '거기서 커피를 마시면서 한참 동안 옛날 이야기를 나누고 저녁에 집에 돌아왔어요',
+      '',
+      '00:00:12.100 --> 00:00:14.000',
+      '정말 즐거운 하루였어요',
+    ].join('\n');
+
+    const res = parseSubtitles(vtt, 'unpunctuated.vtt');
+    assert.equal(res.length, 3);
+    assert.equal(res[0].text, '오늘은 날씨가 정말 좋아요');
+    assert.equal(res[1].text, '그래서 공원에 산책하러 가려고 했는데 갑자기 친구한테 연락이 와서 카페에 갔어요 거기서 커피를 마시면서 한참 동안 옛날 이야기를 나누고 저녁에 집에 돌아왔어요');
+    assert.equal(res[2].text, '정말 즐거운 하루였어요');
   });
 
   it('parses ASS dialogue lines and strips override tags', () => {
@@ -88,9 +115,11 @@ describe('parseSubtitles', () => {
       'Dialogue: 0,0:02:10.00,0:02:13.50,Default,,0,0,0,,{\\i1}눈치{\\i0} 좀 챙겨.\\N알았지?',
     ].join('\n');
     const res = parseSubtitles(ass, 'drama.ass');
-    assert.deepEqual(res, [
-      { time: '00:02:10', text: '눈치 좀 챙겨. 알았지?', startSec: 130, endSec: 133.5 },
-    ]);
+    assert.equal(res.length, 2);
+    assert.equal(res[0].text, '눈치 좀 챙겨.');
+    assert.equal(res[0].startSec, 130);
+    assert.equal(res[1].text, '알았지?');
+    assert.equal(res[1].endSec, 133.5);
   });
 
   it('parses copy-pasted YouTube transcripts with timestamps', () => {

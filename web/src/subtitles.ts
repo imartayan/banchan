@@ -17,7 +17,13 @@ const HTML_ENTITIES: Record<string, string> = {
   nbsp: ' ',
 };
 const ENTITY_RE = /&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g;
-const SENTENCE_END = /[.?!…]$/;
+const SENTENCE_END = /[.?!…]["'”’)\]]*$/;
+const SENTENCE_BREAK = /([.?!…]+["'”’)\]]*)\s+/g;
+const NO_SPLIT_TAIL = /(?:^|\s)(?:\d+|[A-Za-z]{1,2})\.$/;
+const KO_SENTENCE_END = /[요다죠까네]["'”’)\]]*$/;
+const PAUSE_GAP_SEC = 1.5;
+const SOFT_CLAUSE_CHARS = 65;
+const HARD_MAX_CHARS = 110;
 const ASS_DIALOGUE =
   /^Dialogue:\s*\d+,(\d+:\d\d:\d\d)\.(\d+),(\d+:\d\d:\d\d)\.(\d+),[^,]*,[^,]*,\d+,\d+,\d+,[^,]*,(.*)$/;
 const YT_TRANSCRIPT_TIME = /^(\d{1,2}:\d\d(?::\d\d)?)$/;
@@ -66,6 +72,37 @@ function parseSeconds(hms: string, frac = '0'): number {
   return Math.round((base + sub) * 1000) / 1000;
 }
 
+function roundMs(sec: number): number {
+  return Math.round(sec * 1000) / 1000;
+}
+
+function secondsToHms(sec: number): string {
+  const total = Math.max(0, Math.floor(sec));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export function splitSentences(text: string): string[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  const out: string[] = [];
+  let start = 0;
+  SENTENCE_BREAK.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = SENTENCE_BREAK.exec(trimmed)) !== null) {
+    const cut = m.index + m[1].length;
+    const candidate = trimmed.slice(start, cut).trim();
+    if (!candidate || NO_SPLIT_TAIL.test(candidate)) continue;
+    out.push(candidate);
+    start = m.index + m[0].length;
+  }
+  const tail = trimmed.slice(start).trim();
+  if (tail) out.push(tail);
+  return out;
+}
+
 export function formatTime(time: string): string {
   return time.startsWith('00:') ? time.slice(3) : time;
 }
@@ -83,36 +120,65 @@ function joinCues(cues: RawCue[]): SubtitleSentence[] {
   let startSec: number | undefined;
   let endSec: number | undefined;
   let parts: string[] = [];
+  let bufLen = 0;
   let previous: string[] = [];
+
+  const flush = () => {
+    if (parts.length > 0 && start !== null) {
+      sentences.push({ time: start, text: parts.join(' '), startSec, endSec });
+    }
+    start = null;
+    startSec = undefined;
+    endSec = undefined;
+    parts = [];
+    bufLen = 0;
+  };
 
   for (const cue of cues) {
     const cleaned = cue.lines.map(cleanCueLine).filter(Boolean);
     if (cleaned.length === 0) continue;
-    const text = cleaned
-      .filter((line) => !previous.includes(line))
-      .join(' ')
-      .trim();
+    const newLines = cleaned.filter((line) => !previous.includes(line));
     previous = cleaned;
-    if (!text) continue;
+    if (newLines.length === 0) continue;
 
-    if (start === null) {
-      start = cue.time;
-      startSec = cue.startSec;
+    if (parts.length > 0 && endSec !== undefined && cue.startSec - endSec >= PAUSE_GAP_SEC) {
+      flush();
     }
-    endSec = cue.endSec;
-    parts.push(text);
-    if (SENTENCE_END.test(text)) {
-      sentences.push({ time: start, text: parts.join(' '), startSec, endSec });
-      start = null;
-      startSec = undefined;
-      endSec = undefined;
-      parts = [];
+
+    const pieces = newLines.flatMap(splitSentences);
+    if (pieces.length === 0) continue;
+
+    const totalChars = pieces.reduce((sum, p) => sum + p.length, 0) || 1;
+    const dur = Math.max(0, cue.endSec - cue.startSec);
+    let charOffset = 0;
+
+    for (let i = 0; i < pieces.length; i++) {
+      const piece = pieces[i];
+      const pStart = i === 0 ? cue.startSec : roundMs(cue.startSec + (dur * charOffset) / totalChars);
+      charOffset += piece.length;
+      const pEnd =
+        i === pieces.length - 1 ? cue.endSec : roundMs(cue.startSec + (dur * charOffset) / totalChars);
+
+      if (start === null) {
+        start = i === 0 ? cue.time : secondsToHms(pStart);
+        startSec = pStart;
+      }
+      endSec = pEnd;
+      parts.push(piece);
+      bufLen += piece.length + (parts.length > 1 ? 1 : 0);
+
+      const isLastInCue = i === pieces.length - 1;
+      if (
+        SENTENCE_END.test(piece) ||
+        (isLastInCue &&
+          (bufLen >= HARD_MAX_CHARS || (bufLen >= SOFT_CLAUSE_CHARS && KO_SENTENCE_END.test(piece))))
+      ) {
+        flush();
+      }
     }
   }
 
-  if (parts.length > 0 && start !== null) {
-    sentences.push({ time: start, text: parts.join(' '), startSec, endSec });
-  }
+  flush();
   return sentences;
 }
 
@@ -207,7 +273,7 @@ export function parsePlainText(raw: string): SubtitleSentence[] {
   if (!normalized) return [];
   const lines = normalized
     .split('\n')
-    .map((l) => l.trim())
+    .flatMap(splitSentences)
     .filter(Boolean);
   return lines.map((text, idx) => ({ time: `#${idx + 1}`, text }));
 }
