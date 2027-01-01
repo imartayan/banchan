@@ -140,7 +140,6 @@ const watchCueTime = $('watch-cue-time');
 const watchPrevBtn = $<HTMLButtonElement>('watch-prev-btn');
 const watchReplayBtn = $<HTMLButtonElement>('watch-replay-btn');
 const watchNextBtn = $<HTMLButtonElement>('watch-next-btn');
-const watchTheaterBtn = $<HTMLButtonElement>('watch-theater-btn');
 const watchJosaLink = $<HTMLAnchorElement>('watch-josa-link');
 const watchCueEmpty = $('watch-cue-empty');
 const watchSentenceSlot = $('watch-sentence-slot');
@@ -222,8 +221,6 @@ let knownStarredOnly = false;
 let extensionSyncActive = false;
 
 // Watch & sentence breakdown state
-const THEATER_KEY = 'banchan-theater-v1';
-let theaterMode = localStorage.getItem(THEATER_KEY) === '1';
 let activeVideoId = '';
 let activeCueIdx = 0;
 let englishSentences: SubtitleSentence[] = [];
@@ -391,7 +388,6 @@ worker.onmessage = (ev: MessageEvent) => {
     sentenceBreakdownCache.clear();
     activeCueIdx = 0;
     updateSourceBar(true);
-    applyTheaterMode();
     recomputeSheet(true);
     if (activeVideoId && activeTab === 'watch' && !yt.isLoaded()) {
       void mountYouTube(activeVideoId);
@@ -678,22 +674,6 @@ async function detectCapabilities(): Promise<void> {
 
 void detectCapabilities();
 
-const THEATER_EXPAND_PATH = 'M9 12H3m0 0l3.5-3.5M3 12l3.5 3.5M15 12h6m0 0l-3.5-3.5M21 12l-3.5 3.5';
-const THEATER_SHRINK_PATH = 'M3 12h6m0 0L5.5 8.5M9 12l-3.5 3.5M21 12h-6m0 0l3.5-3.5M15 12l3.5 3.5';
-
-function applyTheaterMode(): void {
-  const showToggle = activeTab === 'watch' && Boolean(activeVideoId);
-  watchTheaterBtn.classList.toggle('hidden', !showToggle);
-  const active = theaterMode && showToggle;
-  document.body.classList.toggle('theater-active', active);
-  watchTheaterBtn.classList.toggle('active', theaterMode);
-  watchTheaterBtn.setAttribute('aria-pressed', String(theaterMode));
-  const label = watchTheaterBtn.querySelector('span');
-  if (label) label.textContent = theaterMode ? 'Default' : 'Theater';
-  const iconPath = watchTheaterBtn.querySelector('svg path');
-  if (iconPath) iconPath.setAttribute('d', theaterMode ? THEATER_SHRINK_PATH : THEATER_EXPAND_PATH);
-}
-
 function setTab(tab: Tab): void {
   activeTab = tab;
   const map = {
@@ -709,7 +689,6 @@ function setTab(tab: Tab): void {
     btn.setAttribute('aria-selected', String(active));
     view.classList.toggle('hidden', !active);
   }
-  applyTheaterMode();
   if (tab === 'watch') {
     updateWatchVisibility();
     void renderWatchCue();
@@ -726,7 +705,6 @@ async function mountYouTube(videoId: string, startSec = 0): Promise<void> {
   activeVideoId = videoId;
   ytPlaceholder.classList.add('hidden');
   updateWatchVisibility();
-  applyTheaterMode();
   try {
     await yt.load(videoId, startSec);
     if (episodeIndex) {
@@ -1769,15 +1747,6 @@ markSheetKnownBtn.onclick = () => {
 watchPrevBtn.onclick = () => stepWatchCue(-1);
 watchNextBtn.onclick = () => stepWatchCue(1);
 watchReplayBtn.onclick = () => replayWatchCue();
-watchTheaterBtn.onclick = () => {
-  theaterMode = !theaterMode;
-  try {
-    localStorage.setItem(THEATER_KEY, theaterMode ? '1' : '0');
-  } catch {
-    // ignore storage errors
-  }
-  applyTheaterMode();
-};
 
 reviewKnownBtn.onclick = reviewMarkKnown;
 reviewUnknownBtn.onclick = reviewMarkUnknown;
@@ -1963,7 +1932,6 @@ helpDialog.addEventListener('click', (e) => {
   if (e.target === helpDialog) helpDialog.close();
 });
 
-applyTheaterMode();
 updateBadges();
 renderKnownList();
 

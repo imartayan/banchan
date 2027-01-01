@@ -54,9 +54,9 @@ body {
   position: sticky;
   top: 0;
   z-index: 10;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
   padding: 12px 20px;
   background: var(--paper);
@@ -66,13 +66,8 @@ body {
 .topbar-actions {
   display: flex;
   align-items: center;
+  justify-self: end;
   gap: 8px;
-}
-
-.icon-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
 }
 
 .brand {
@@ -190,10 +185,6 @@ body {
   max-width: 1180px;
   margin: 16px auto 48px;
   padding: 0 16px;
-}
-
-body.theater-active .container {
-  max-width: 1480px;
 }
 
 /* SHARED SOURCE LOADER */
@@ -508,28 +499,6 @@ textarea {
   position: relative;
   align-self: stretch;
   min-width: 0;
-}
-
-/* Theater mode: full-width cinema video on top, breakdown + transcript side-by-side below */
-body.theater-active .watch-layout {
-  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
-  grid-template-areas:
-    "player player"
-    "cue sidebar"
-    "inspector sidebar";
-}
-
-body.theater-active .yt-player-stage {
-  max-width: calc(62vh * 16 / 9);
-}
-
-body.theater-active .watch-sidebar-cell {
-  align-self: start;
-}
-
-body.theater-active .watch-sidebar {
-  position: static;
-  max-height: 58vh;
 }
 
 .watch-cue-head {
@@ -1397,13 +1366,11 @@ kbd {
 
 /* RESPONSIVE */
 @media (max-width: 820px) {
-  .theater-toggle,
   .watch-hint {
     display: none !important;
   }
 
-  .watch-layout,
-  body.theater-active .watch-layout {
+  .watch-layout {
     grid-template-columns: 1fr;
     grid-template-areas:
       "player"
@@ -1416,8 +1383,7 @@ kbd {
     align-self: start;
   }
 
-  .watch-sidebar,
-  body.theater-active .watch-sidebar {
+  .watch-sidebar {
     position: static;
     max-height: 45vh;
   }
@@ -1425,6 +1391,7 @@ kbd {
 
 @media (max-width: 640px) {
   .topbar {
+    display: flex;
     flex-wrap: wrap;
     padding: 8px 12px;
     gap: 8px;
