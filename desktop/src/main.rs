@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod kiwid;
 #[cfg(target_os = "macos")]
 mod tts_macos;
 
@@ -10,7 +11,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(target_os = "macos")]
 use tauri::AppHandle;
@@ -48,6 +49,7 @@ static DOWNLOAD_SEQ: AtomicU64 = AtomicU64::new(0);
 struct Ctx {
     assets: AssetResolver<Wry>,
     data_dir: PathBuf,
+    kiwid: Arc<kiwid::KiwidState>,
     #[cfg(target_os = "macos")]
     app: AppHandle<Wry>,
 }
@@ -81,9 +83,12 @@ impl Read for TeeToFile {
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            let kiwid = kiwid::KiwidState::start(data_dir.clone());
             let ctx = Arc::new(Ctx {
                 assets: app.asset_resolver(),
-                data_dir: app.path().app_data_dir()?,
+                data_dir,
+                kiwid,
                 #[cfg(target_os = "macos")]
                 app: app.handle().clone(),
             });
@@ -138,20 +143,24 @@ fn handle(mut request: Request, ctx: &Ctx) {
         .any(|h| h.field.equiv("Host") && h.value.as_str() == format!("127.0.0.1:{PORT}"));
     let reply = match path {
         _ if !host_ok => Ok(Reply::Data(403, "text/plain".into(), b"Forbidden".to_vec())),
-        "/api/capabilities" => Ok(json(
-            200,
-            serde_json::json!({
-                "youtubeFetch": true,
-                "knownFile": true,
-                "videos": true,
-                "ankiProxy": true,
-                "nativeTts": native_tts_available(),
-                "ttsVoices": native_tts_voices_json(),
-                "translatorCached": is_translator_cached(&ctx.data_dir),
-                "josaApp": has_josa_app(&ctx.data_dir),
-            })
-            .to_string(),
-        )),
+        "/api/capabilities" => {
+            let kiwi_url = ctx.kiwid.wait_url(Duration::from_secs(4));
+            Ok(json(
+                200,
+                serde_json::json!({
+                    "youtubeFetch": true,
+                    "knownFile": true,
+                    "videos": true,
+                    "ankiProxy": true,
+                    "nativeTts": native_tts_available(),
+                    "ttsVoices": native_tts_voices_json(),
+                    "translatorCached": is_translator_cached(&ctx.data_dir),
+                    "josaApp": has_josa_app(&ctx.data_dir),
+                    "kiwiUrl": kiwi_url,
+                })
+                .to_string(),
+            ))
+        }
         "/api/youtube" => youtube_subs(query_param(query, "v"), &ctx.data_dir),
         "/api/thumb" => youtube_thumb(query_param(query, "v"), &ctx.data_dir),
         "/api/anki" if *request.method() == Method::Post => proxy_anki(&mut request),

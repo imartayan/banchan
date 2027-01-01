@@ -495,7 +495,23 @@ worker.onmessage = (ev: MessageEvent) => {
 
 const isLocalOrigin =
   window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
-worker.postMessage({ type: 'init', josaBaseUrl: josaBaseUrl(), cache: !isLocalOrigin });
+let engineInitSent = false;
+
+function startEngineWorker(kiwiUrl?: string): void {
+  if (engineInitSent) return;
+  engineInitSent = true;
+  if (kiwiUrl) {
+    // Keep shared josa-kiwid alive while Banchan is open; it auto-exits after idle once all apps close.
+    window.setInterval(() => {
+      fetch(`${kiwiUrl}/health`).catch(() => {});
+    }, 10 * 60_000);
+  }
+  worker.postMessage({ type: 'init', josaBaseUrl: josaBaseUrl(), cache: !isLocalOrigin, kiwiUrl });
+}
+
+if (!isLocalOrigin) {
+  startEngineWorker();
+}
 
 // Reusable Josa inspector instances (Watch tab + Words inline modal)
 function unknownHighlightTerms(): Set<string> {
@@ -1003,6 +1019,7 @@ function enableNativeTts(voices: { id: string; label: string }[]): void {
 
 async function detectCapabilities(): Promise<void> {
   let hasAnkiProxy = false;
+  let kiwiUrl: string | undefined;
   try {
     const resp = await fetch('/api/capabilities');
     if (resp.ok) {
@@ -1015,10 +1032,14 @@ async function detectCapabilities(): Promise<void> {
         ttsVoices?: { id: string; label: string }[];
         translatorCached?: boolean;
         josaApp?: boolean;
+        kiwiUrl?: string | null;
       };
       canFetchYoutube = Boolean(data.youtubeFetch);
       hasDesktopVideos = Boolean(data.videos);
       hasAnkiProxy = Boolean(data.ankiProxy);
+      if (typeof data.kiwiUrl === 'string' && data.kiwiUrl) {
+        kiwiUrl = data.kiwiUrl;
+      }
       if (data.translatorCached) {
         translatorCached = true;
       }
@@ -1038,6 +1059,7 @@ async function detectCapabilities(): Promise<void> {
   } catch {
     canFetchYoutube = false;
   }
+  startEngineWorker(kiwiUrl);
   updateTranslatorUi();
   ankiClient = new AnkiClient(hasAnkiProxy ? '/api/anki' : 'http://127.0.0.1:8765');
   void refreshAnkiConnection();

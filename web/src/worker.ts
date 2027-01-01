@@ -13,6 +13,7 @@ self.onmessage = async (ev: MessageEvent) => {
       engine = await initEngine({
         baseUrl: String(msg.josaBaseUrl),
         cache: msg.cache !== false,
+        kiwiUrl: typeof msg.kiwiUrl === 'string' && msg.kiwiUrl ? msg.kiwiUrl : undefined,
         onProgress: (p) => post({ type: 'progress', ...p }),
       });
       const translatorCached = msg.cache !== false ? await isTranslatorCached().catch(() => false) : false;
