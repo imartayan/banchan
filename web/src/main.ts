@@ -221,11 +221,23 @@ const sentenceDialogJosa = $<HTMLAnchorElement>('sentence-dialog-josa');
 const sentenceDialogClose = $<HTMLButtonElement>('sentence-dialog-close');
 const sentenceInspectorSlot = $('sentence-inspector-slot');
 
+const settingsBtn = $<HTMLButtonElement>('settings-btn');
+const settingsDialog = $<HTMLDialogElement>('settings-dialog');
+const settingsCloseBtn = $<HTMLButtonElement>('settings-close-btn');
+const updatePill = $('update-pill');
+const updatePillLink = $<HTMLAnchorElement>('update-pill-link');
+const updatePillDismiss = $<HTMLButtonElement>('update-pill-dismiss');
+const updateCurrentVersion = $('update-current-version');
+const updateCheckBtn = $<HTMLButtonElement>('update-check-btn');
+const updateStatus = $('update-status');
+const updateAutoCheck = $<HTMLInputElement>('update-auto-check');
+
 const helpBtn = $<HTMLButtonElement>('help-btn');
 const helpDialog = $<HTMLDialogElement>('help-dialog');
 const helpCloseBtn = $<HTMLButtonElement>('help-close-btn');
 const helpTtsVoiceWrap = $('help-tts-voice-wrap');
 const helpTtsVoice = $<HTMLSelectElement>('help-tts-voice');
+const helpTtsTest = $<HTMLButtonElement>('help-tts-test');
 const helpTranslateStatus = $('help-translate-status');
 const helpTranslateBtn = $<HTMLButtonElement>('help-translate-btn');
 const helpTranslateUnloadBtn = $<HTMLButtonElement>('help-translate-unload-btn');
@@ -979,9 +991,45 @@ function makeAnkiDetailButton(detail: EntryDetail): HTMLButtonElement {
   return btn;
 }
 
-function enableNativeTts(voices: { id: string; label: string }[]): void {
-  const saved = localStorage.getItem(TTS_VOICE_KEY) || '';
-  selectedTtsVoice = voices.some((v) => v.id === saved) ? saved : (voices[0]?.id ?? '');
+interface DesktopSettings {
+  schemaVersion?: number;
+  voiceId?: string;
+  useJosaApp?: boolean | null;
+  ankiDeck?: string;
+  ankiCardType?: string;
+  checkUpdatesOnStartup?: boolean;
+  lastUpdateCheckMs?: number;
+  skippedVersion?: string;
+}
+
+interface UpdateCheckResponse {
+  currentVersion?: string;
+  latestVersion?: string | null;
+  updateAvailable?: boolean;
+  releaseUrl?: string | null;
+  checked?: boolean;
+  error?: string;
+}
+
+let isDesktopApp = false;
+
+function patchDesktopSettings(patch: Partial<DesktopSettings>): void {
+  if (!isDesktopApp) return;
+  void fetch('/api/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  }).catch(() => {});
+}
+
+function enableNativeTts(
+  voices: { id: string; label: string }[],
+  diskVoiceId?: string,
+  settingsExists?: boolean,
+): void {
+  const localSaved = localStorage.getItem(TTS_VOICE_KEY) || '';
+  const preferred = settingsExists ? diskVoiceId || '' : diskVoiceId || localSaved;
+  selectedTtsVoice = voices.some((v) => v.id === preferred) ? preferred : (voices[0]?.id ?? '');
   setCustomSpeaker((text, slow) => {
     void fetch('/api/tts', {
       method: 'POST',
@@ -1012,8 +1060,95 @@ function enableNativeTts(voices: { id: string; label: string }[]): void {
       } catch {
         // ignore storage errors
       }
-      speakKorean('안녕하세요', false);
+      patchDesktopSettings({ voiceId: selectedTtsVoice });
     };
+    helpTtsTest.onclick = () => {
+      speakKorean('안녕하세요. 한국어 발음 테스트입니다.', false);
+    };
+  }
+}
+
+function setupDesktopUpdates(appVersion: string, settings?: DesktopSettings): void {
+  let skippedVersion = settings?.skippedVersion || '';
+  let latestBannerVersion = '';
+
+  updateCurrentVersion.textContent = appVersion ? `Installed: v${appVersion}` : '';
+  updateAutoCheck.checked = Boolean(settings?.checkUpdatesOnStartup);
+
+  updateAutoCheck.onchange = () => {
+    patchDesktopSettings({ checkUpdatesOnStartup: updateAutoCheck.checked });
+  };
+
+  updatePillDismiss.onclick = () => {
+    if (latestBannerVersion) {
+      skippedVersion = latestBannerVersion;
+      patchDesktopSettings({ skippedVersion });
+    }
+    updatePill.classList.add('hidden');
+  };
+
+  const renderUpdateStatus = (res: UpdateCheckResponse, manual: boolean) => {
+    if (res.error) {
+      if (manual) {
+        updateStatus.textContent = res.error;
+        updateStatus.classList.remove('hidden');
+      }
+      return;
+    }
+    if (res.updateAvailable && res.latestVersion && res.releaseUrl) {
+      latestBannerVersion = res.latestVersion;
+      updateStatus.replaceChildren(
+        document.createTextNode(`Banchan v${res.latestVersion} is available — `),
+      );
+      const link = el('a', '', 'View release ↗');
+      link.href = res.releaseUrl;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      updateStatus.appendChild(link);
+      updateStatus.classList.remove('hidden');
+
+      if (manual || res.latestVersion !== skippedVersion) {
+        updatePillLink.textContent = `Update v${res.latestVersion} ↗`;
+        updatePillLink.href = res.releaseUrl;
+        updatePill.classList.remove('hidden');
+      }
+    } else if (manual && res.checked) {
+      updateStatus.textContent = `Up to date (v${res.currentVersion}).`;
+      updateStatus.classList.remove('hidden');
+    }
+  };
+
+  const runCheck = async (force: boolean) => {
+    if (force) {
+      updateCheckBtn.disabled = true;
+      updateStatus.textContent = 'Checking GitHub Releases…';
+      updateStatus.classList.remove('hidden');
+    }
+    try {
+      const resp = await fetch('/api/update-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force }),
+      });
+      const data = (await resp.json()) as UpdateCheckResponse;
+      renderUpdateStatus(data, force);
+    } catch (err) {
+      if (force) {
+        updateStatus.textContent =
+          err instanceof Error ? err.message : 'Update check failed.';
+        updateStatus.classList.remove('hidden');
+      }
+    } finally {
+      if (force) updateCheckBtn.disabled = false;
+    }
+  };
+
+  updateCheckBtn.onclick = () => {
+    void runCheck(true);
+  };
+
+  if (settings?.checkUpdatesOnStartup) {
+    void runCheck(false);
   }
 }
 
@@ -1024,6 +1159,8 @@ async function detectCapabilities(): Promise<void> {
     const resp = await fetch('/api/capabilities');
     if (resp.ok) {
       const data = (await resp.json()) as {
+        desktop?: boolean;
+        appVersion?: string;
         youtubeFetch?: boolean;
         knownFile?: boolean;
         videos?: boolean;
@@ -1033,23 +1170,57 @@ async function detectCapabilities(): Promise<void> {
         translatorCached?: boolean;
         josaApp?: boolean;
         kiwiUrl?: string | null;
+        settings?: DesktopSettings;
+        settingsExists?: boolean;
       };
+      isDesktopApp = Boolean(data.desktop);
       canFetchYoutube = Boolean(data.youtubeFetch);
       hasDesktopVideos = Boolean(data.videos);
       hasAnkiProxy = Boolean(data.ankiProxy);
+      if (isDesktopApp) {
+        document.querySelectorAll('.web-only').forEach((n) => n.classList.add('hidden'));
+        document.querySelectorAll('.desktop-only').forEach((n) => n.classList.remove('hidden'));
+      }
       if (typeof data.kiwiUrl === 'string' && data.kiwiUrl) {
         kiwiUrl = data.kiwiUrl;
       }
       if (data.translatorCached) {
         translatorCached = true;
       }
+      const disk = data.settings;
+      if (isDesktopApp && data.settingsExists && disk) {
+        if (disk.ankiDeck || disk.ankiCardType) {
+          ankiSettings = {
+            deck: disk.ankiDeck?.trim() || ankiSettings.deck,
+            cardType: disk.ankiCardType === 'sentence' ? 'sentence' : 'word',
+          };
+          saveAnkiSettings(ankiSettings);
+        }
+      }
       if (data.josaApp) {
-        const savedPref = localStorage.getItem(JOSA_APP_KEY);
-        useJosaApp = savedPref === null ? true : savedPref === '1';
+        const localPref = localStorage.getItem(JOSA_APP_KEY);
+        if (isDesktopApp && data.settingsExists && typeof disk?.useJosaApp === 'boolean') {
+          useJosaApp = disk.useJosaApp;
+        } else {
+          useJosaApp = localPref === null ? true : localPref === '1';
+        }
         helpJosaApp.checked = useJosaApp;
         helpJosaAppWrap.classList.remove('hidden');
       }
-      if (data.nativeTts) enableNativeTts(data.ttsVoices ?? []);
+      if (data.nativeTts) {
+        enableNativeTts(data.ttsVoices ?? [], disk?.voiceId, data.settingsExists);
+      }
+      if (isDesktopApp) {
+        if (!data.settingsExists) {
+          patchDesktopSettings({
+            voiceId: selectedTtsVoice,
+            useJosaApp: data.josaApp ? useJosaApp : undefined,
+            ankiDeck: ankiSettings.deck,
+            ankiCardType: ankiSettings.cardType,
+          });
+        }
+        setupDesktopUpdates(data.appVersion || '', disk);
+      }
       if (data.knownFile) {
         knownItems = await enableKnownFileSync();
         knownStorageNote.textContent = "Saved in the app's data folder (banchan-known.json), sorted by most recent first.";
@@ -2208,7 +2379,7 @@ reviewUnknownBtn.onclick = reviewMarkUnknown;
 reviewBackBtn.onclick = reviewBack;
 
 document.addEventListener('keydown', (e) => {
-  if (helpDialog.open) return;
+  if (helpDialog.open || settingsDialog.open) return;
   const tag = (e.target as HTMLElement | null)?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -2384,6 +2555,12 @@ sentenceDialog.addEventListener('click', (e) => {
   if (e.target === sentenceDialog) sentenceDialog.close();
 });
 
+settingsBtn.onclick = () => settingsDialog.showModal();
+settingsCloseBtn.onclick = () => settingsDialog.close();
+settingsDialog.addEventListener('click', (e) => {
+  if (e.target === settingsDialog) settingsDialog.close();
+});
+
 helpBtn.onclick = () => helpDialog.showModal();
 helpCloseBtn.onclick = () => helpDialog.close();
 helpTranslateBtn.onclick = () => void ensureTranslator();
@@ -2395,6 +2572,7 @@ helpJosaApp.onchange = () => {
   } catch {
     // ignore storage errors
   }
+  patchDesktopSettings({ useJosaApp });
   const sent = episodeIndex?.sentences[activeCueIdx];
   if (sent) watchJosaLink.href = josaLink(sent.text);
 };
@@ -2402,10 +2580,12 @@ helpAnkiRefresh.onclick = () => void refreshAnkiConnection();
 helpAnkiDeck.onchange = () => {
   ankiSettings = { ...ankiSettings, deck: helpAnkiDeck.value };
   saveAnkiSettings(ankiSettings);
+  patchDesktopSettings({ ankiDeck: ankiSettings.deck });
 };
 helpAnkiType.onchange = () => {
   ankiSettings = { ...ankiSettings, cardType: helpAnkiType.value === 'sentence' ? 'sentence' : 'word' };
   saveAnkiSettings(ankiSettings);
+  patchDesktopSettings({ ankiCardType: ankiSettings.cardType });
 };
 helpDialog.addEventListener('click', (e) => {
   if (e.target === helpDialog) helpDialog.close();

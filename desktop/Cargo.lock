@@ -121,11 +121,12 @@ dependencies = [
 
 [[package]]
 name = "banchan"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "josa-kiwid",
  "objc2",
  "objc2-foundation",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",

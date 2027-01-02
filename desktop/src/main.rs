@@ -1,15 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod kiwid;
+mod settings;
 #[cfg(target_os = "macos")]
 mod tts_macos;
+mod updater;
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -43,13 +45,16 @@ const YTDLP_ASSET: &str = "yt-dlp_linux_aarch64";
 #[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
 const YTDLP_ASSET: &str = "yt-dlp_linux";
 const KNOWN_FILE: &str = "banchan-known.json";
+const MAX_JSON_BODY_BYTES: usize = 1024 * 1024;
 
 static DOWNLOAD_SEQ: AtomicU64 = AtomicU64::new(0);
 
 struct Ctx {
     assets: AssetResolver<Wry>,
     data_dir: PathBuf,
+    app_version: String,
     kiwid: Arc<kiwid::KiwidState>,
+    settings: Mutex<settings::Settings>,
     #[cfg(target_os = "macos")]
     app: AppHandle<Wry>,
 }
@@ -87,11 +92,15 @@ fn main() {
     tauri::Builder::default()
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
+            let app_version = app.package_info().version.to_string();
+            let (initial_settings, _) = settings::load_settings(&data_dir);
             let kiwid = kiwid::KiwidState::start(data_dir.clone());
             let ctx = Arc::new(Ctx {
                 assets: app.asset_resolver(),
                 data_dir,
+                app_version,
                 kiwid,
+                settings: Mutex::new(initial_settings),
                 #[cfg(target_os = "macos")]
                 app: app.handle().clone(),
             });
@@ -148,9 +157,15 @@ fn handle(mut request: Request, ctx: &Ctx) {
         _ if !host_ok => Ok(Reply::Data(403, "text/plain".into(), b"Forbidden".to_vec())),
         "/api/capabilities" => {
             let kiwi_url = ctx.kiwid.wait_url(Duration::from_secs(4));
+            let (disk_settings, settings_exists) = settings::load_settings(&ctx.data_dir);
+            if let Ok(mut slot) = ctx.settings.lock() {
+                *slot = disk_settings.clone();
+            }
             Ok(json(
                 200,
                 serde_json::json!({
+                    "desktop": true,
+                    "appVersion": ctx.app_version,
                     "youtubeFetch": true,
                     "knownFile": true,
                     "videos": true,
@@ -160,9 +175,26 @@ fn handle(mut request: Request, ctx: &Ctx) {
                     "translatorCached": is_translator_cached(&ctx.data_dir),
                     "josaApp": has_josa_app(&ctx.data_dir),
                     "kiwiUrl": kiwi_url,
+                    "settings": disk_settings,
+                    "settingsExists": settings_exists,
                 })
                 .to_string(),
             ))
+        }
+        "/api/settings" if *request.method() == Method::Get => {
+            let current = ctx
+                .settings
+                .lock()
+                .map(|s| s.clone())
+                .unwrap_or_else(|_| settings::load_settings(&ctx.data_dir).0);
+            Ok(json(
+                200,
+                serde_json::to_string(&current).unwrap_or_else(|_| "{}".into()),
+            ))
+        }
+        "/api/settings" if *request.method() == Method::Put => update_settings(&mut request, ctx),
+        "/api/update-check" if *request.method() == Method::Post => {
+            handle_update_check(&mut request, ctx)
         }
         "/api/youtube" => youtube_subs(query_param(query, "v"), &ctx.data_dir),
         "/api/thumb" => youtube_thumb(query_param(query, "v"), &ctx.data_dir),
@@ -544,6 +576,77 @@ fn open_in_browser(url: &str) {
     let _ = Command::new("explorer").arg(url).spawn();
     #[cfg(target_os = "linux")]
     let _ = Command::new("xdg-open").arg(url).spawn();
+}
+
+fn read_json_body(request: &mut Request) -> Result<Vec<u8>, String> {
+    let mut body = Vec::new();
+    let n = request
+        .as_reader()
+        .take((MAX_JSON_BODY_BYTES + 1) as u64)
+        .read_to_end(&mut body)
+        .map_err(|e| e.to_string())?;
+    if n > MAX_JSON_BODY_BYTES {
+        return Err("request body too large".into());
+    }
+    Ok(body)
+}
+
+fn update_settings(request: &mut Request, ctx: &Ctx) -> Result<Reply, String> {
+    let body = read_json_body(request)?;
+    let patch: settings::SettingsPatch =
+        serde_json::from_slice(&body).map_err(|e| format!("invalid settings JSON: {e}"))?;
+    let updated = {
+        let mut guard = ctx
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_owned())?;
+        guard.apply_patch(patch);
+        settings::save_settings(&ctx.data_dir, &guard)?;
+        guard.clone()
+    };
+    let out = serde_json::to_string(&updated).map_err(|e| e.to_string())?;
+    Ok(json(200, out))
+}
+
+fn handle_update_check(request: &mut Request, ctx: &Ctx) -> Result<Reply, String> {
+    let body = read_json_body(request)?;
+    let force = if body.is_empty() {
+        false
+    } else {
+        serde_json::from_slice::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| v.get("force").and_then(serde_json::Value::as_bool))
+            .unwrap_or(false)
+    };
+    let now = updater::now_ms();
+    if !force {
+        let allowed = ctx.settings.lock().ok().is_some_and(|s| {
+            s.check_updates_on_startup && updater::should_auto_check(s.last_update_check_ms, now)
+        });
+        if !allowed {
+            let skipped = updater::UpdateCheckResult {
+                current_version: ctx.app_version.clone(),
+                latest_version: None,
+                update_available: false,
+                release_url: None,
+                checked: false,
+            };
+            return Ok(json(
+                200,
+                serde_json::to_string(&skipped).map_err(|e| e.to_string())?,
+            ));
+        }
+    }
+
+    let result = updater::check_latest(&ctx.app_version)?;
+    if let Ok(mut guard) = ctx.settings.lock() {
+        guard.last_update_check_ms = now;
+        let _ = settings::save_settings(&ctx.data_dir, &guard);
+    }
+    Ok(json(
+        200,
+        serde_json::to_string(&result).map_err(|e| e.to_string())?,
+    ))
 }
 
 fn json(status: u16, body: String) -> Reply {
