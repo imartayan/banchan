@@ -1,4 +1,11 @@
-import { initEngine, isTranslatorCached, type Engine } from 'josa-engine';
+import {
+  ASSET_PATHS,
+  TRANSLATOR_CACHE,
+  TRANSLATOR_FILES,
+  initEngine,
+  isTranslatorCached,
+  type Engine,
+} from 'josa-engine';
 import { CONTENT_TAGS, buildEpisodeIndex } from './sheet.ts';
 import type { SubtitleSentence } from './subtitles.ts';
 
@@ -16,7 +23,26 @@ self.onmessage = async (ev: MessageEvent) => {
         kiwiUrl: typeof msg.kiwiUrl === 'string' && msg.kiwiUrl ? msg.kiwiUrl : undefined,
         onProgress: (p) => post({ type: 'progress', ...p }),
       });
-      const translatorCached = msg.cache !== false ? await isTranslatorCached().catch(() => false) : false;
+      let translatorCached = false;
+      if (msg.cache !== false) {
+        translatorCached = await isTranslatorCached().catch(() => false);
+      } else {
+        try {
+          const files = Object.values(TRANSLATOR_FILES).map((f) => `${ASSET_PATHS.bergamotDir}/${f}`);
+          const url = new URL('/api/translator-cached', String(msg.josaBaseUrl));
+          const resp = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ version: TRANSLATOR_CACHE, files }),
+          });
+          if (resp.ok) {
+            const data = (await resp.json()) as { cached?: boolean };
+            translatorCached = Boolean(data.cached);
+          }
+        } catch {
+          translatorCached = false;
+        }
+      }
       post({ type: 'ready', meta: engine.meta, translatorCached });
     } else if (msg.type === 'analyze') {
       if (!engine) throw new Error('Engine not initialized');

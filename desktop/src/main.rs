@@ -25,14 +25,6 @@ use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 const PORT: u16 = 41837;
 const JOSA_ORIGIN: &str = "https://imartayan.github.io/josa/";
 const JOSA_IDENTIFIER: &str = "io.github.imartayan.josa";
-const TRANSLATOR_CACHE: &str = "josa-bergamot-koen-v3.0";
-const TRANSLATOR_FILES: &[&str] = &[
-    "bergamot/bergamot-translator.js",
-    "bergamot/bergamot-translator.wasm.gz",
-    "bergamot/koen/model.koen.intgemm.alphas.bin.gz",
-    "bergamot/koen/lex.50.50.koen.s2t.bin.gz",
-    "bergamot/koen/vocab.koen.spm.gz",
-];
 const YT_THUMB_ORIGIN: &str = "https://i.ytimg.com/vi/";
 const ANKI_CONNECT_URL: &str = "http://127.0.0.1:8765/";
 const YTDLP_RELEASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
@@ -172,7 +164,6 @@ fn handle(mut request: Request, ctx: &Ctx) {
                     "ankiProxy": true,
                     "nativeTts": native_tts_available(),
                     "ttsVoices": native_tts_voices_json(),
-                    "translatorCached": is_translator_cached(&ctx.data_dir),
                     "josaApp": has_josa_app(&ctx.data_dir),
                     "kiwiUrl": kiwi_url,
                     "settings": disk_settings,
@@ -180,6 +171,9 @@ fn handle(mut request: Request, ctx: &Ctx) {
                 })
                 .to_string(),
             ))
+        }
+        "/api/translator-cached" if *request.method() == Method::Post => {
+            translator_cached_reply(&mut request, &ctx.data_dir)
         }
         "/api/settings" if *request.method() == Method::Get => {
             let current = ctx
@@ -281,10 +275,26 @@ fn find_josa_file(data_dir: &Path, version: &str, rel: &str) -> Option<PathBuf> 
     None
 }
 
-fn is_translator_cached(data_dir: &Path) -> bool {
-    TRANSLATOR_FILES
-        .iter()
-        .all(|rel| find_josa_file(data_dir, TRANSLATOR_CACHE, rel).is_some())
+#[derive(serde::Deserialize)]
+struct TranslatorCacheReq {
+    version: String,
+    files: Vec<String>,
+}
+
+fn translator_cached_reply(request: &mut Request, data_dir: &Path) -> Result<Reply, String> {
+    let body = read_json_body(request)?;
+    let req: TranslatorCacheReq =
+        serde_json::from_slice(&body).map_err(|e| format!("invalid JSON: {e}"))?;
+    let cached = is_safe_path(&req.version)
+        && !req.files.is_empty()
+        && req
+            .files
+            .iter()
+            .all(|rel| is_safe_path(rel) && find_josa_file(data_dir, &req.version, rel).is_some());
+    Ok(json(
+        200,
+        serde_json::json!({ "cached": cached }).to_string(),
+    ))
 }
 
 fn has_josa_app(data_dir: &Path) -> bool {

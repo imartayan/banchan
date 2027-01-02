@@ -696,7 +696,7 @@ function updateTranslatorUi(): void {
     helpTranslateBtn.classList.remove('hidden');
     helpTranslateUnloadBtn.classList.add('hidden');
   } else {
-    helpTranslateStatus.textContent = translatorStatusText || 'Not downloaded (~48 MB)';
+    helpTranslateStatus.textContent = translatorStatusText || 'Not downloaded';
     helpTranslateBtn.disabled = false;
     helpTranslateBtn.textContent = 'Download';
     helpTranslateBtn.classList.remove('hidden');
@@ -1167,7 +1167,6 @@ async function detectCapabilities(): Promise<void> {
         ankiProxy?: boolean;
         nativeTts?: boolean;
         ttsVoices?: { id: string; label: string }[];
-        translatorCached?: boolean;
         josaApp?: boolean;
         kiwiUrl?: string | null;
         settings?: DesktopSettings;
@@ -1183,9 +1182,6 @@ async function detectCapabilities(): Promise<void> {
       }
       if (typeof data.kiwiUrl === 'string' && data.kiwiUrl) {
         kiwiUrl = data.kiwiUrl;
-      }
-      if (data.translatorCached) {
-        translatorCached = true;
       }
       const disk = data.settings;
       if (isDesktopApp && data.settingsExists && disk) {
