@@ -121,7 +121,7 @@ dependencies = [
 
 [[package]]
 name = "banchan"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "josa-kiwid",
  "objc2",
